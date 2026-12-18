@@ -197,6 +197,29 @@ function footballPlayerShape(row) {
   const stats = Array.isArray(row?.statistics) ? row.statistics : [];
   return { id: p.id, name: p.name || [p.firstname, p.lastname].filter(Boolean).join(' '), firstname: p.firstname || '', lastname: p.lastname || '', age: p.age ?? null, nationality: p.nationality || null, height: p.height || null, weight: p.weight || null, injured: !!p.injured, photo: p.photo || (p.id ? `https://media.api-sports.io/football/players/${p.id}.png` : null), statistics: stats };
 }
+
+function normalizeTeamName(value) {
+  return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/\b(fc|cf|sc|afc|club|de|the)\b/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
+}
+function footballLineupSide(row) {
+  if (!row) return null;
+  const convert = item => {
+    const p = item?.player || item || {};
+    const pos = String(p.pos || p.position || '').toUpperCase();
+    const role = pos.startsWith('G') ? 'G' : pos.startsWith('D') ? 'D' : pos.startsWith('M') ? 'M' : pos.startsWith('F') ? 'F' : '';
+    return { id: p.id || null, name: p.name || 'لاعب', number: p.number ?? null, position: pos, role, photo: p.photo || null };
+  };
+  const starters = (row.startXI || []).map(convert);
+  const groups = ['G','D','M','F'].map(role => starters.filter(p => p.role === role));
+  const unknown = starters.filter(p => !p.role);
+  return {
+    id: row.team?.id || null, name: row.team?.name || 'الفريق', logo: row.team?.logo || null,
+    formation: row.formation || '', confirmed: true, lineupType: 'API-Football', coach: row.coach?.name || null,
+    initialLineup: [...groups.filter(g => g.length), ...(unknown.length ? [unknown] : [])],
+    substitutes: (row.substitutes || []).map(convert)
+  };
+}
 async function getCatalogue(key, ctx) {
   const body = await upstream('/leagues', key, ctx, 86400);
   return arr(unwrap(body));
@@ -246,15 +269,31 @@ export default {
           if (!/^\d+$/.test(id)) return json({ error: 'معرّف لاعب API-Football غير صحيح.' }, 400);
           const profileBody = await footballUpstream(`/players/profiles?player=${encodeURIComponent(id)}`, footballKey, ctx, 86400);
           const profileRow = Array.isArray(profileBody?.response) ? profileBody.response[0] : null;
-          const season = url.searchParams.get('season') || String(new Date().getUTCFullYear());
-          let statsBody = null;
-          if (/^\d{4}$/.test(season)) {
-            try { statsBody = await footballUpstream(`/players?id=${encodeURIComponent(id)}&season=${encodeURIComponent(season)}`, footballKey, ctx, 21600); } catch (_) { statsBody = null; }
+          const currentSeason = Number(url.searchParams.get('season') || new Date().getUTCFullYear());
+          let statsRow = null, usedSeason = currentSeason;
+          // /players carries the richer player object (age, nationality, height, weight)
+          // together with season statistics. Try current and previous season because
+          // competitions may label their season differently around year boundaries.
+          for (const seasonTry of [currentSeason, currentSeason - 1]) {
+            try {
+              const statsBody = await footballUpstream(`/players?id=${encodeURIComponent(id)}&season=${encodeURIComponent(seasonTry)}`, footballKey, ctx, 21600);
+              const candidate = Array.isArray(statsBody?.response) ? statsBody.response[0] : null;
+              if (candidate) { statsRow = candidate; usedSeason = seasonTry; break; }
+            } catch (_) {}
           }
-          const statsRow = Array.isArray(statsBody?.response) ? statsBody.response[0] : null;
-          const shaped = footballPlayerShape(statsRow || profileRow || {});
-          if (profileRow && !shaped.photo) shaped.photo = footballPlayerShape(profileRow).photo;
-          return json({ data: { ...shaped, statistics: statsRow?.statistics || shaped.statistics || [], provider: 'API-Football', season, profileAvailable: !!profileRow, statisticsAvailable: !!statsRow } });
+          const profilePlayer = profileRow?.player || profileRow || {};
+          const statsPlayer = statsRow?.player || {};
+          const mergedPlayer = { ...profilePlayer, ...statsPlayer,
+            id: statsPlayer.id || profilePlayer.id || Number(id),
+            name: statsPlayer.name || profilePlayer.name,
+            firstname: statsPlayer.firstname || profilePlayer.firstname,
+            lastname: statsPlayer.lastname || profilePlayer.lastname,
+            photo: statsPlayer.photo || profilePlayer.photo
+          };
+          const shaped = footballPlayerShape({ player: mergedPlayer, statistics: statsRow?.statistics || [] });
+          return json({ data: { ...shaped, statistics: statsRow?.statistics || [], provider: 'API-Football', season: usedSeason,
+            profileAvailable: !!profileRow, statisticsAvailable: !!statsRow,
+            basicDataAvailable: !!(mergedPlayer.age || mergedPlayer.nationality || mergedPlayer.height || mergedPlayer.weight) } });
         }
       } catch (error) { return errorResponse(error, error.status || 502); }
     }
@@ -367,12 +406,44 @@ export default {
           const body = await upstream(`/matches/${id}/stats`, key, ctx, 300);
           return json({ data: normalizeStats(unwrap(body)) });
         }
+        // Prefer API-Football for lineups when configured: it provides explicit
+        // player position codes (G/D/M/F), unlike PitchAPI's numeric grid slots.
+        if (footballKey) {
+          try {
+            const matchBody = await upstream(`/matches/${id}`, key, ctx, 300);
+            const sourceMatch = unwrap(matchBody) || {};
+            const matchDate = String(sourceMatch.time_utc || '').slice(0, 10);
+            if (dateOnly(matchDate)) {
+              const fixturesBody = await footballUpstream(`/fixtures?date=${encodeURIComponent(matchDate)}`, footballKey, ctx, 300);
+              const fixtures = Array.isArray(fixturesBody?.response) ? fixturesBody.response : [];
+              const wantedHome = normalizeTeamName(sourceMatch.home_team?.name);
+              const wantedAway = normalizeTeamName(sourceMatch.away_team?.name);
+              const fixture = fixtures.find(f => {
+                const h = normalizeTeamName(f.teams?.home?.name), a = normalizeTeamName(f.teams?.away?.name);
+                return h && a && ((h === wantedHome && a === wantedAway) || (h.includes(wantedHome) && a.includes(wantedAway)) || (wantedHome.includes(h) && wantedAway.includes(a)));
+              });
+              if (fixture?.fixture?.id) {
+                const lineupBody = await footballUpstream(`/fixtures/lineups?fixture=${encodeURIComponent(fixture.fixture.id)}`, footballKey, ctx, 300);
+                const rows = Array.isArray(lineupBody?.response) ? lineupBody.response : [];
+                const homeName = normalizeTeamName(sourceMatch.home_team?.name), awayName = normalizeTeamName(sourceMatch.away_team?.name);
+                const homeRow = rows.find(r => normalizeTeamName(r.team?.name) === normalizeTeamName(fixture.teams?.home?.name));
+                const awayRow = rows.find(r => normalizeTeamName(r.team?.name) === normalizeTeamName(fixture.teams?.away?.name));
+                if (homeRow || awayRow) return json({ data: {
+                  homeTeam: footballLineupSide(homeRow), awayTeam: footballLineupSide(awayRow),
+                  homeConfirmed: !!homeRow, awayConfirmed: !!awayRow,
+                  homeTeamRef: teamRef(sourceMatch.home_team), awayTeamRef: teamRef(sourceMatch.away_team),
+                  provider: 'API-Football', sourceFixtureId: fixture.fixture.id
+                } });
+              }
+            }
+          } catch (_) { /* fall back to PitchAPI if no matching fixture or lineup */ }
+        }
         const [body, catalogue] = await Promise.all([upstream(`/matches/${id}/lineups`, key, ctx, 120), getCatalogue(key, ctx)]);
         const data = unwrap(body) || {};
         return json({ data: {
           homeTeam: lineupSide(data.home, data.home_team), awayTeam: lineupSide(data.away, data.away_team),
           homeConfirmed: !!data.home?.confirmed, awayConfirmed: !!data.away?.confirmed,
-          homeTeamRef: teamRef(data.home_team), awayTeamRef: teamRef(data.away_team)
+          homeTeamRef: teamRef(data.home_team), awayTeamRef: teamRef(data.away_team), provider: 'PitchAPI'
         } });
       }
       if ((match = url.pathname.match(/^\/api\/matches\/(m_[A-Za-z0-9]{6})\/players\/(p_[A-Za-z0-9]{6})$/))) {
