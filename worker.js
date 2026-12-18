@@ -195,7 +195,7 @@ async function footballUpstream(path, key, ctx, ttl = 0) {
 function footballPlayerShape(row) {
   const p = row?.player || row || {};
   const stats = Array.isArray(row?.statistics) ? row.statistics : [];
-  return { id: p.id, name: p.name || [p.firstname, p.lastname].filter(Boolean).join(' '), firstname: p.firstname || '', lastname: p.lastname || '', age: p.age ?? null, nationality: p.nationality || null, height: p.height || null, weight: p.weight || null, injured: !!p.injured, photo: p.photo || (p.id ? `https://media.api-sports.io/football/players/${p.id}.png` : null), statistics: stats };
+  return { id: p.id, name: p.name || [p.firstname, p.lastname].filter(Boolean).join(' '), firstname: p.firstname || '', lastname: p.lastname || '', age: p.age ?? null, nationality: p.nationality || null, height: p.height || null, weight: p.weight || null, injured: p.injured ?? null, photo: p.photo || (p.id ? `https://media.api-sports.io/football/players/${p.id}.png` : null), statistics: stats };
 }
 
 function normalizeTeamName(value) {
@@ -248,8 +248,8 @@ export default {
       const configured = !!env.PITCHAPI_KEY;
       return json({ ok: configured, configured, playerProviderConfigured: !!env.API_FOOTBALL_KEY, providers: { matches: 'PitchAPI', players: 'API-Football' }, provider: 'PitchAPI', plan: 'Free', quota: '15,000 requests/day; 600/min; live snapshot 60/min', capabilities: {
         fixtures: true, liveSnapshot: true, events: true, lineups: true, matchTeamStatistics: true,
-        perMatchPlayerStatistics: true, playerProfilesById: true, playerNameSearch: false,
-        seasonCareerStatistics: false, transfers: false, trophies: false, aiAssistant: false
+        perMatchPlayerStatistics: true, playerProfilesById: true, playerNameSearch: true,
+        seasonCareerStatistics: true, transfers: true, trophies: true, aiAssistant: false
       }, featuredLeagues: FEATURED.map(x => x.key), competitions: 'all catalogued PitchAPI competitions' });
     }
     const key = env.PITCHAPI_KEY;
@@ -259,40 +259,73 @@ export default {
       try {
         if (url.pathname === '/api/player-search') {
           const q = (url.searchParams.get('search') || '').trim();
-          if (q.length < 4) return json({ data: [], meta: { note: 'اكتب 4 أحرف على الأقل للبحث عن اللاعب.' } });
-          const body = await footballUpstream(`/players/profiles?search=${encodeURIComponent(q)}`, footballKey, ctx, 21600);
-          const data = (Array.isArray(body?.response) ? body.response : []).map(footballPlayerShape).filter(p => p.id);
-          return json({ data, meta: { provider: 'API-Football', total: body?.results ?? data.length, page: body?.paging?.current || 1 } });
+          if (q.length < 2) return json({ data: [], meta: { note: 'اكتب حرفين على الأقل.' } });
+          // API-Football profiles search is documented as a LAST-NAME search (4+ chars).
+          // Sending a full name such as "Cristiano Ronaldo" can return no results.
+          const aliases = { 'cr7': 'Ronaldo', 'cristiano': 'Ronaldo', 'lionel': 'Messi', 'lm10': 'Messi', 'ney': 'Neymar', 'neymar jr': 'Neymar' };
+          const normalized = q.toLowerCase().replace(/\s+/g, ' ').trim();
+          const tokens = (aliases[normalized] || q).split(/\s+/).filter(x => x.length >= 4);
+          const queries = [...new Set([...tokens.reverse(), ...(q.length >= 4 ? [q] : [])])];
+          const found = new Map();
+          const errors = [];
+          for (const term of queries.slice(0, 3)) {
+            try {
+              const body = await footballUpstream(`/players/profiles?search=${encodeURIComponent(term)}`, footballKey, ctx, 21600);
+              for (const row of (Array.isArray(body?.response) ? body.response : [])) {
+                const player = footballPlayerShape(row);
+                if (player.id) found.set(String(player.id), player);
+              }
+              if (found.size >= 25) break;
+            } catch (e) { errors.push(e.message); }
+          }
+          const data = [...found.values()].sort((a,b) => {
+            const aa = String(a.name || '').toLowerCase().includes(normalized) ? 0 : 1;
+            const bb = String(b.name || '').toLowerCase().includes(normalized) ? 0 : 1;
+            return aa - bb;
+          });
+          return json({ data, meta: { provider: 'API-Football', total: data.length, searched: queries.slice(0,3), errors } });
         }
         if (url.pathname === '/api/player-profile') {
           const id = url.searchParams.get('id') || '';
           if (!/^\d+$/.test(id)) return json({ error: 'معرّف لاعب API-Football غير صحيح.' }, 400);
           const profileBody = await footballUpstream(`/players/profiles?player=${encodeURIComponent(id)}`, footballKey, ctx, 86400);
           const profileRow = Array.isArray(profileBody?.response) ? profileBody.response[0] : null;
+          const profilePlayer = profileRow?.player || profileRow || {};
+          const seasonsBody = await footballUpstream(`/players/seasons?player=${encodeURIComponent(id)}`, footballKey, ctx, 86400).catch(() => ({ response: [] }));
+          const seasons = (Array.isArray(seasonsBody?.response) ? seasonsBody.response : []).filter(x => /^\d{4}$/.test(String(x))).map(Number).sort((a,b) => b-a);
           const currentSeason = Number(url.searchParams.get('season') || new Date().getUTCFullYear());
-          let statsRow = null, usedSeason = currentSeason;
-          // /players carries the richer player object (age, nationality, height, weight)
-          // together with season statistics. Try current and previous season because
-          // competitions may label their season differently around year boundaries.
-          for (const seasonTry of [currentSeason, currentSeason - 1]) {
+          const seasonsToLoad = seasons.length ? seasons : [currentSeason, currentSeason - 1];
+          // Every available season is fetched once and cached for 24h by the upstream helper.
+          // Sequential calls avoid bursts against the user's API quota.
+          const seasonRows = [];
+          for (const season of seasonsToLoad) {
             try {
-              const statsBody = await footballUpstream(`/players?id=${encodeURIComponent(id)}&season=${encodeURIComponent(seasonTry)}`, footballKey, ctx, 21600);
-              const candidate = Array.isArray(statsBody?.response) ? statsBody.response[0] : null;
-              if (candidate) { statsRow = candidate; usedSeason = seasonTry; break; }
+              const body = await footballUpstream(`/players?id=${encodeURIComponent(id)}&season=${season}`, footballKey, ctx, 86400);
+              const row = Array.isArray(body?.response) ? body.response[0] : null;
+              if (row) seasonRows.push({ season, player: row.player || {}, statistics: row.statistics || [] });
             } catch (_) {}
           }
-          const profilePlayer = profileRow?.player || profileRow || {};
-          const statsPlayer = statsRow?.player || {};
-          const mergedPlayer = { ...profilePlayer, ...statsPlayer,
-            id: statsPlayer.id || profilePlayer.id || Number(id),
-            name: statsPlayer.name || profilePlayer.name,
-            firstname: statsPlayer.firstname || profilePlayer.firstname,
-            lastname: statsPlayer.lastname || profilePlayer.lastname,
-            photo: statsPlayer.photo || profilePlayer.photo
+          const richestPlayer = seasonRows.map(x => x.player).find(x => x && (x.age || x.nationality || x.height || x.weight)) || {};
+          const mergedPlayer = { ...profilePlayer, ...richestPlayer,
+            id: richestPlayer.id || profilePlayer.id || Number(id),
+            name: richestPlayer.name || profilePlayer.name,
+            firstname: richestPlayer.firstname || profilePlayer.firstname,
+            lastname: richestPlayer.lastname || profilePlayer.lastname,
+            photo: richestPlayer.photo || profilePlayer.photo
           };
-          const shaped = footballPlayerShape({ player: mergedPlayer, statistics: statsRow?.statistics || [] });
-          return json({ data: { ...shaped, statistics: statsRow?.statistics || [], provider: 'API-Football', season: usedSeason,
-            profileAvailable: !!profileRow, statisticsAvailable: !!statsRow,
+          const transfersBody = await footballUpstream(`/transfers?player=${encodeURIComponent(id)}`, footballKey, ctx, 86400).catch(() => ({ response: [] }));
+          const trophiesBody = await footballUpstream(`/trophies?player=${encodeURIComponent(id)}`, footballKey, ctx, 86400).catch(() => ({ response: [] }));
+          const teamsBody = await footballUpstream(`/players/teams?player=${encodeURIComponent(id)}`, footballKey, ctx, 86400).catch(() => ({ response: [] }));
+          const sidelinedBody = await footballUpstream(`/sidelined?player=${encodeURIComponent(id)}`, footballKey, ctx, 86400).catch(() => ({ response: [] }));
+          const shaped = footballPlayerShape({ player: mergedPlayer, statistics: [] });
+          return json({ data: { ...shaped, provider: 'API-Football', season: currentSeason,
+            availableSeasons: seasonsToLoad, seasonStatistics: seasonRows,
+            statistics: seasonRows.find(x => x.season === currentSeason)?.statistics || seasonRows[0]?.statistics || [],
+            transfers: Array.isArray(transfersBody?.response) ? transfersBody.response : [],
+            trophies: Array.isArray(trophiesBody?.response) ? trophiesBody.response : [],
+            teams: Array.isArray(teamsBody?.response) ? teamsBody.response : [],
+            sidelined: Array.isArray(sidelinedBody?.response) ? sidelinedBody.response : [],
+            profileAvailable: !!profileRow, statisticsAvailable: seasonRows.length > 0,
             basicDataAvailable: !!(mergedPlayer.age || mergedPlayer.nationality || mergedPlayer.height || mergedPlayer.weight) } });
         }
       } catch (error) { return errorResponse(error, error.status || 502); }
