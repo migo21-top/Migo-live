@@ -1,14 +1,15 @@
 const API_BASE = 'https://api.pitchapi.dev/v1';
 const TZ = 'Africa/Cairo';
-const TARGETS = [
-  { key: 'england', country: ['GB', 'GBR', 'ENG', 'UK'], match: n => /premier league/i.test(n), label: 'الدوري الإنجليزي الممتاز', countryName: 'إنجلترا' },
-  { key: 'spain', country: ['ES', 'ESP'], match: n => /la\s?liga/i.test(n), label: 'الدوري الإسباني', countryName: 'إسبانيا' },
-  { key: 'germany', country: ['DE', 'DEU', 'GER'], match: n => /bundesliga/i.test(n), label: 'الدوري الألماني', countryName: 'ألمانيا' },
-  { key: 'italy', country: ['IT', 'ITA'], match: n => /serie a/i.test(n), label: 'الدوري الإيطالي', countryName: 'إيطاليا' },
-  { key: 'france', country: ['FR', 'FRA'], match: n => /ligue 1/i.test(n), label: 'الدوري الفرنسي', countryName: 'فرنسا' },
-  { key: 'saudi', country: ['SA', 'SAU', 'KSA'], match: n => /saudi pro league/i.test(n), label: 'الدوري السعودي للمحترفين', countryName: 'السعودية' },
-  { key: 'egypt', country: ['EG', 'EGY'], match: n => /^premier league$/i.test(n), label: 'الدوري المصري الممتاز', countryName: 'مصر' }
+const FEATURED = [
+  { key: 'england', aliases: ['premier league'], country: ['GB', 'GBR', 'ENG', 'UK'], label: 'الدوري الإنجليزي الممتاز' },
+  { key: 'spain', aliases: ['laliga', 'la liga'], country: ['ES', 'ESP'], label: 'الدوري الإسباني' },
+  { key: 'germany', aliases: ['bundesliga'], country: ['DE', 'DEU', 'GER'], label: 'الدوري الألماني' },
+  { key: 'italy', aliases: ['serie a'], country: ['IT', 'ITA'], label: 'الدوري الإيطالي' },
+  { key: 'france', aliases: ['ligue 1'], country: ['FR', 'FRA'], label: 'الدوري الفرنسي' },
+  { key: 'saudi', aliases: ['saudi pro league'], country: ['SA', 'SAU', 'KSA'], label: 'الدوري السعودي للمحترفين' },
+  { key: 'egypt', aliases: ['premier league'], country: ['EG', 'EGY'], label: 'الدوري المصري الممتاز' }
 ];
+const UNAVAILABLE_COMPETITIONS = ['دوري أبطال أفريقيا', 'كأس مصر', 'كؤوس إنجلترا المحلية'];
 const json = (data, status = 200, extra = {}) => new Response(JSON.stringify(data), {
   status,
   headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'access-control-allow-origin': '*', ...extra }
@@ -33,16 +34,50 @@ function teamRef(team) {
   team = team || {};
   return { id: team.id || null, name: team.name || 'غير معروف', logo: team.image_url || team.logo || null, image_url: team.image_url || null };
 }
+function countryLabel(code, fallback = '') {
+  const c = String(code || '').toUpperCase();
+  const names = { GB: 'إنجلترا', GBR: 'إنجلترا', ENG: 'إنجلترا', ES: 'إسبانيا', ESP: 'إسبانيا', DE: 'ألمانيا', DEU: 'ألمانيا', GER: 'ألمانيا', IT: 'إيطاليا', ITA: 'إيطاليا', FR: 'فرنسا', FRA: 'فرنسا', SA: 'السعودية', SAU: 'السعودية', KSA: 'السعودية', EG: 'مصر', EGY: 'مصر', INT: 'دولي', UEFA: 'أوروبا', CAF: 'أفريقيا' };
+  return names[c] || fallback || c;
+}
+function competitionLabel(name, countryCode = '') {
+  const n = String(name || '').trim().toLowerCase().replace(/[’']/g, '').replace(/\s+/g, ' ');
+  const c = String(countryCode || '').toUpperCase();
+  if (/champions league/.test(n) && !/africa|caf/.test(n)) return 'دوري أبطال أوروبا';
+  if (/caf champions league|champions league africa/.test(n)) return 'دوري أبطال أفريقيا';
+  if (/europa league/.test(n)) return 'الدوري الأوروبي';
+  if (/conference league/.test(n)) return 'دوري المؤتمر الأوروبي';
+  if (/world cup/.test(n)) return 'كأس العالم';
+  if (/premier league/.test(n) && ['EG','EGY'].includes(c)) return 'الدوري المصري الممتاز';
+  if (/premier league/.test(n) && ['GB','GBR','ENG','UK'].includes(c)) return 'الدوري الإنجليزي الممتاز';
+  if (/saudi pro league/.test(n)) return 'الدوري السعودي للمحترفين';
+  if (/laliga|la liga/.test(n)) return 'الدوري الإسباني';
+  if (/bundesliga/.test(n) && ['DE','DEU','GER'].includes(c)) return 'الدوري الألماني';
+  if (/serie a/.test(n) && ['IT','ITA'].includes(c)) return 'الدوري الإيطالي';
+  if (/ligue 1/.test(n)) return 'الدوري الفرنسي';
+  if (/cup|copa|pokal|coupe/.test(n)) return String(name || '').replace(/\bCup\b/i, 'كأس');
+  return String(name || 'بطولة غير محددة');
+}
+function competitionGroup(name, countryCode = '') {
+  const n = String(name || '').toLowerCase();
+  if (/champions league|europa league|conference league|world cup/.test(n) || ['INT','UEFA','FIFA'].includes(String(countryCode || '').toUpperCase())) return 'بطولات دولية';
+  if (/cup|copa|pokal|coupe/.test(n)) return 'الكؤوس';
+  if (['EG','EGY','ZA','ZAF','CAF'].includes(String(countryCode || '').toUpperCase())) return 'أفريقيا';
+  if (['SA','SAU','KSA'].includes(String(countryCode || '').toUpperCase())) return 'آسيا';
+  return 'الدوريات';
+}
 function leagueRef(league, catalogue = []) {
   league = league || {};
   const catalog = catalogue.find(x => x.id === league.id) || {};
+  const name = catalog.name || league.name || 'بطولة غير محددة';
   const countryCode = String(catalog.country_code || league.country_code || '').toUpperCase();
-  const target = TARGETS.find(x => x.country.includes(countryCode) && x.match(catalog.name || league.name || ''));
   return {
     id: league.id || catalog.id || null,
-    name: target?.label || league.name || catalog.name || 'بطولة غير محددة',
+    name: competitionLabel(name, countryCode),
+    originalName: name,
+    group: competitionGroup(name, countryCode),
     image_url: league.image_url || catalog.image_url || null,
-    country: target?.countryName || catalog.country_code || '', country_code: catalog.country_code || league.country_code || ''
+    country: countryLabel(countryCode, catalog.country_name || league.country_name || ''),
+    country_code: countryCode
   };
 }
 function statusInfo(raw) {
@@ -129,10 +164,18 @@ async function getCatalogue(key, ctx) {
   return arr(unwrap(body));
 }
 function supportedLeagues(catalogue) {
-  return TARGETS.map(target => {
-    const found = catalogue.find(x => target.country.includes(String(x.country_code || '').toUpperCase()) && target.match(String(x.name || '')));
-    return found ? { ...found, label: target.label, country_name: target.countryName } : null;
-  }).filter(Boolean);
+  return catalogue.filter(x => x && x.id).map(x => {
+    const code = String(x.country_code || '').toUpperCase();
+    const name = String(x.name || '');
+    const featured = FEATURED.find(t => t.aliases.some(a => name.toLowerCase().includes(a)) && (!t.country.length || t.country.includes(code)));
+    return {
+      ...x,
+      label: featured?.label || competitionLabel(name, code),
+      country_name: countryLabel(code, typeof x.country === 'string' ? x.country : (x.country?.name || x.country_name || '')),
+      group: competitionGroup(name, code),
+      featured: !!featured
+    };
+  });
 }
 
 export default {
@@ -146,7 +189,7 @@ export default {
         fixtures: true, liveSnapshot: true, events: true, lineups: true, matchTeamStatistics: true,
         perMatchPlayerStatistics: true, playerProfilesById: true, playerNameSearch: false,
         seasonCareerStatistics: false, transfers: false, trophies: false, aiAssistant: false
-      }, supportedLeagues: TARGETS.map(x => x.key) });
+      }, featuredLeagues: FEATURED.map(x => x.key), competitions: 'all catalogued PitchAPI competitions' });
     }
     const key = env.PITCHAPI_KEY;
     if (!key) return json({ error: 'مفتاح PitchAPI غير مضبوط. أضف Secret باسم PITCHAPI_KEY في Cloudflare.' }, 503);
@@ -155,8 +198,8 @@ export default {
       if (url.pathname === '/api/leagues' || url.pathname === '/api/countries') {
         const catalogue = await getCatalogue(key, ctx);
         const selected = supportedLeagues(catalogue);
-        if (url.pathname === '/api/leagues') return json({ data: selected.map(x => ({ id: x.id, name: x.label, countryCode: x.country_code, countryName: x.country_name, image_url: x.image_url || null, season: x.seasons?.[0] || null })) });
-        return json({ data: [...new Map(selected.map(x => [x.country_code, { code: x.country_code, name: x.country_name }])).values()] });
+        if (url.pathname === '/api/leagues') return json({ data: selected.map(x => ({ id: x.id, name: x.label, originalName: x.name, countryCode: x.country_code || '', countryName: x.country_name, group: x.group, featured: x.featured, image_url: x.image_url || null, season: x.seasons?.[0] || null })) });
+        return json({ data: [...new Map(selected.map(x => [x.country_code || x.country_name, { code: x.country_code || '', name: x.country_name }])).values()].filter(x => x.name) });
       }
 
       if (url.pathname === '/api/matches') {
@@ -165,19 +208,19 @@ export default {
         const wantedLeague = url.searchParams.get('league') || '';
         const catalogue = await getCatalogue(key, ctx);
         const selected = supportedLeagues(catalogue);
-        if (wantedLeague && !selected.some(x => x.id === wantedLeague)) return json({ error: 'الدوري المحدد غير مدعوم في إعداد PLAYR.' }, 400);
+        if (wantedLeague && !selected.some(x => x.id === wantedLeague)) return json({ error: 'البطولة المحددة غير موجودة في فهرس PitchAPI.' }, 400);
         // Cairo's local day can cross two UTC dates; fetch both, then filter back to Cairo's calendar day.
         const utcDates = [shiftDate(selectedDate, -1), selectedDate];
         const responses = await Promise.all(utcDates.map(d => upstream(`/date/${d}?status=all`, key, ctx, 45)));
-        const targetIds = new Set(selected.map(x => x.id));
+        const targetIds = new Set(catalogue.map(x => x.id));
         const all = responses.flatMap(body => arr(unwrap(body)));
         const deduped = [...new Map(all.filter(m => targetIds.has(m.league?.id) && localDate(m.time_utc) === selectedDate && (!wantedLeague || m.league?.id === wantedLeague)).map(m => [m.id, m])).values()];
         deduped.sort((a, b) => Date.parse(a.time_utc || 0) - Date.parse(b.time_utc || 0));
         const normalized = deduped.map(m => matchShape(m, catalogue));
         return json({ data: normalized, pagination: { total: normalized.length }, meta: {
           provider: 'PitchAPI', date: selectedDate, timezone: TZ, utcDatesQueried: utcDates,
-          supportedLeagues: selected.map(x => x.label), missingLeagues: TARGETS.filter(t => !selected.some(x => t.country.includes(String(x.country_code || '').toUpperCase()))).map(x => x.label),
-          note: 'تم جلب كل مباريات التاريخ من فهرس المصدر ثم تصفيتها للدوريات السبعة المطلوبة.'
+          catalogueCompetitions: selected.length, featuredLeagues: FEATURED.map(x => x.label), unavailableCompetitions: UNAVAILABLE_COMPETITIONS,
+          note: 'تم جلب مباريات كل البطولات الموجودة في فهرس PitchAPI، ثم تطبيق فلتر البطولة عند الطلب.'
         } });
       }
 

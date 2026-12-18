@@ -10,15 +10,10 @@ Cloudflare Worker secret: PITCHAPI_KEY
 
 Supported competitions configured in this build
 -----------------------------------------------
-- Premier League (England)
-- LaLiga (Spain)
-- Bundesliga (Germany)
-- Serie A (Italy)
-- Ligue 1 (France)
-- Saudi Pro League
-- Premier League (Egypt)
-
-The Worker reads the official /v1/leagues catalogue and resolves the opaque league IDs by country code + competition name. It does not hard-code IDs.
+- The Worker now loads the full official /v1/leagues catalogue (all competitions exposed by the provider), not only a hard-coded seven-league allowlist.
+- The catalogue currently lists the big five, Saudi Pro League, Egyptian Premier League, UEFA Champions League, Europa League and Conference League.
+- CAF Champions League, Egyptian Cup and several domestic cups are not in the provider's published catalogue at this time.
+- League IDs are resolved dynamically from the catalogue; IDs are never hard-coded.
 
 Available features wired in this build
 --------------------------------------
@@ -64,3 +59,12 @@ Copy .dev.vars.example to .dev.vars and set PITCHAPI_KEY=your_key. Never commit 
 Important verification boundary
 -------------------------------
 JavaScript syntax and ZIP integrity are checked when the package is built. A live provider request cannot be verified in this environment because the user's secret is not accessible here. Confirm /api/health and a real match response after deploying.
+
+
+تحديث واجهة وتغطية البطولات:
+- أصبح /api/leagues يعرض فهرس PitchAPI بالكامل بدل الاقتصار على سبعة دوريات ثابتة.
+- صفحة المباريات تعرض كل مباريات البطولات الموجودة في فهرس المزود، ويمكن فلترتها بالبطولة والدولة.
+- الفهرس المنشور حاليًا يضم الدوريات الخمسة الكبرى، الدوري المصري، الدوري السعودي، دوري أبطال أوروبا، الدوري الأوروبي ودوري المؤتمر الأوروبي.
+- الفهرس المنشور لا يضم دوري أبطال أفريقيا أو كأس مصر أو الكؤوس المحلية المطلوبة؛ لذلك لا يمكن إظهار مباريات هذه المسابقات من PitchAPI حاليًا دون مصدر إضافي.
+- PitchAPI لا يوفر بحثًا عامًا عن اللاعب بالاسم أو الانتقالات أو السجل المهني الكامل.
+- لم يتم اختبار الاتصال المباشر بمفتاح حساب المستخدم؛ يجب التحقق بعد النشر.

@@ -40,7 +40,7 @@
   }
   function render() {
     const a = filtered();
-    if (!a.length) { list.innerHTML = '<div class="panel live-empty">لا توجد مباريات مطابقة للاختيارات الحالية.</div>'; more.hidden = true; return; }
+    if (!a.length) { list.innerHTML = `<div class="panel live-empty"><strong>لا توجد مباريات في هذا اليوم أو بهذه الفلاتر.</strong><p class="muted">جرّب اختيار تاريخ آخر أو غيّر البطولة. عدم ظهور مباراة لا يعني أن البطولة غير مدعومة.</p></div>`; more.hidden = true; return; }
     const page = a.slice(0, shown);
     list.innerHTML = page.map(m => { const h = homeOf(m), v = awayOf(m), c = category(m), st = stateText(m); return `<article class="live-match" data-id="${esc(idOf(m))}" tabindex="0" role="button"><div class="live-match-head"><span>${esc(leagueName(m) || 'بطولة غير محددة')} · ${esc(time(m))}</span><span class="live-badge ${c === 'live' ? 'is-live' : c === 'finished' ? 'is-finished' : ''}">${c === 'live' ? '● ' : ''}${esc(st)}</span></div><div class="live-score"><div class="live-team">${image(h.logo, teamName(h), '', h.id)}<span>${esc(teamName(h))}</span></div><strong>${esc(score(m))}</strong><div class="live-team">${image(v.logo, teamName(v), '', v.id)}<span>${esc(teamName(v))}</span></div></div><div class="muted" style="text-align:center;margin-top:10px">اضغط لعرض التفاصيل</div></article>`; }).join('');
     more.hidden = a.length <= shown; more.textContent = `عرض المزيد (${page.length} من ${a.length})`;
@@ -57,7 +57,7 @@
   async function loadOptions() {
     const oldL = league.value, oldC = country.value;
     const [ls, cs] = await Promise.all([api('/api/leagues'), api('/api/countries')]);
-    fillSelect(league, 'كل البطولات', rows(ls), x => x.id, x => x.name, oldL);
+    fillSelect(league, 'كل البطولات', rows(ls), x => x.id, x => `${x.group ? x.group + ' · ' : ''}${x.name}`, oldL);
     fillSelect(country, 'كل الدول', rows(cs), x => x.code, x => x.name, oldC);
   }
   async function load() {
@@ -70,7 +70,8 @@
       const all = rows(p); if (seq !== requestSeq) return; matches = all;
       if (!optionsLoaded) { await loadOptions(); optionsLoaded = true; }
       shown = 18; render();
-      status.textContent = `PitchAPI · ${matches.length} مباراة · الدوريات السبعة · ${p.meta?.timezone || 'Africa/Cairo'}`;
+      status.textContent = `PitchAPI · ${matches.length} مباراة · ${p.meta?.catalogueCompetitions || 'كل البطولات المتاحة'} بطولة · توقيت القاهرة`;
+      const coverage = $('coverage-note'); if (coverage && Array.isArray(p.meta?.unavailableCompetitions)) coverage.hidden = false;
       status.className = 'api-status ok';
     } catch (e) {
       if (seq !== requestSeq) return; status.textContent = 'غير متصل'; status.className = 'api-status bad'; error.textContent = e.message; error.hidden = false; list.innerHTML = '<div class="panel live-empty">تعذر تحميل المباريات. راجع مفتاح PitchAPI في Cloudflare.</div>';
@@ -98,15 +99,39 @@
     if (liveStats.length) return `<div class="stats-team-block">${liveStats.map(item => `<div class="live-event"><span>${esc(item.title || item.key)}</span><b>${esc(item.home ?? '—')} – ${esc(item.away ?? '—')}</b></div>`).join('')}</div>`;
     return '<p class="muted">إحصائيات المباراة غير متاحة حتى الآن.</p>';
   }
+  const statLabels = { rating: 'التقييم', minutes: 'دقائق اللعب', minutes_played: 'دقائق اللعب', goals: 'الأهداف', assists: 'التمريرات الحاسمة', xg: 'الأهداف المتوقعة', xa: 'التمريرات المتوقعة', shots: 'التسديدات', shots_on_target: 'تسديدات على المرمى', touches: 'لمسات', passes: 'التمريرات', accurate_passes: 'تمريرات صحيحة', tackles: 'التدخلات', interceptions: 'الاعتراضات', clearances: 'التشتيت', recoveries: 'استعادة الكرة', duels_won: 'الالتحامات الناجحة', saves: 'التصديات', yellow_cards: 'بطاقات صفراء', red_cards: 'بطاقات حمراء' };
   function flattenStats(stats) {
     const out = [];
-    const walk = (obj, prefix = '') => { if (!obj || typeof obj !== 'object') return; for (const [k, v] of Object.entries(obj)) { const key = prefix ? `${prefix} · ${k}` : k; if (v && typeof v === 'object' && !Array.isArray(v)) walk(v, key); else if (v !== null && v !== undefined && typeof v !== 'object') out.push([key, v]); } };
-    walk(stats); return out.slice(0, 8);
+    const walk = value => {
+      if (Array.isArray(value)) { value.forEach(walk); return; }
+      if (!value || typeof value !== 'object') return;
+      if (value.key && ('value' in value || 'total' in value)) {
+        const key = String(value.key).toLowerCase();
+        if (value.type !== 'boolean') {
+          const shown = value.total != null && value.total !== value.value ? `${value.value ?? '—'} / ${value.total}` : (value.value ?? value.display_value ?? '—');
+          out.push([statLabels[key] || value.label || value.name || String(value.key).replaceAll('_', ' '), shown]);
+        }
+        return;
+      }
+      for (const [key, child] of Object.entries(value)) {
+        if (['player','id','player_id','team_id','match_id','name','image_url','shirt_number'].includes(key)) continue;
+        if (child && typeof child === 'object') walk(child);
+      }
+    };
+    walk(stats);
+    return out.slice(0, 10);
   }
   function playerStatsHtml(raw, matchId) {
-    const data = rows(raw);
+    const payload = raw?.data || raw || {};
+    const data = Array.isArray(payload) ? payload : Array.isArray(payload.players) ? payload.players : rows(raw);
     if (!data.length) return '<p class="muted">أداء اللاعبين غير متاح لهذه المباراة حتى الآن.</p>';
-    return `<div class="grid">${data.map(row => { const p = row.player || {}, stats = flattenStats(row.stats); return `<article class="panel"><a href="player.html?id=${encodeURIComponent(p.id || '')}&matchId=${encodeURIComponent(matchId)}"><b>${esc(p.name || 'لاعب')}</b></a><div class="muted" style="margin-top:8px">${stats.length ? stats.map(([k, v]) => `<span style="display:inline-block;margin:3px 8px 3px 0">${esc(k)}: <b>${esc(v)}</b></span>`).join('') : 'لا توجد إحصائيات فردية متاحة.'}</div></article>`; }).join('')}</div>`;
+    return `<div class="grid player-match-grid">${data.map(row => {
+      const p = row.player || row;
+      const statGroups = row.stats || row.groups || row.stat_groups || [row.top_stats, row.attack, row.defense, row.duels].filter(Boolean);
+      const stats = flattenStats(statGroups);
+      const playerTitle = p.id ? `<a href="player.html?id=${encodeURIComponent(p.id)}&matchId=${encodeURIComponent(matchId)}"><b>${esc(p.name || 'لاعب')}</b></a>` : `<b>${esc(p.name || 'لاعب')}</b>`;
+      return `<article class="panel">${playerTitle}<div class="muted" style="margin-top:8px">${stats.length ? stats.map(([k, v]) => `<span class="player-stat-chip">${esc(k)}: <b>${esc(v)}</b></span>`).join('') : 'لا توجد إحصائيات فردية منشورة.'}</div></article>`;
+    }).join('')}</div>`;
   }
   async function details(id) {
     const m = matches.find(x => String(idOf(x)) === String(id)); if (!m) return;
