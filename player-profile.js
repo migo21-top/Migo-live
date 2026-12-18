@@ -2,7 +2,7 @@
   const el = document.getElementById('profile-content');
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const api = async url => { const r=await fetch(url); const t=await r.text(); let j; try{j=JSON.parse(t)}catch{throw Error('استجابة غير مفهومة من الخادم')} if(!r.ok) throw Error((typeof j.error==='string'?j.error:j.error?.message)||j.message||`HTTP ${r.status}`); return j; };
-  const unwrap = x => x?.data && !Array.isArray(x.data) ? x.data : x;
+  const unwrap = x => x && Object.prototype.hasOwnProperty.call(x,'data') ? x.data : x;
   const arr = x => Array.isArray(x) ? x : Array.isArray(x?.data) ? x.data : [];
   const val = x => x === null || x === undefined || x === '' ? 'غير متاح' : x;
   const number = x => (typeof x === 'number' && Number.isFinite(x)) || (typeof x === 'string' && x.trim() !== '' && Number.isFinite(Number(x))) ? Number(x) : null;
@@ -11,14 +11,15 @@
     const root=unwrap(raw)||{};
     // BigBallsData club-form rows represent the available player-season records.
     // Sum only the returned rows; do not invent missing seasons or career totals.
-    let source=Array.isArray(root.perCompetition)?root.perCompetition:Array.isArray(root.perClub)?root.perClub:[];
+    let source=Array.isArray(root)?root:(Array.isArray(root.perCompetition)?root.perCompetition:Array.isArray(root.perClub)?root.perClub:[]);
     if(!source.length && Array.isArray(root.statistics)) source=root.statistics;
     const seen=new Set(), totals={};
     for(const row of source){
-      const key=[row.club,row.league,row.season,row.type].map(x=>String(x??'')).join('|');
+      const key=[row.club||row.team,row.league,row.season,row.type].map(x=>String(x??'')).join('|');
       if(seen.has(key)) continue; seen.add(key);
       for(const k of ['goals','assists','gamesPlayed','minutesPlayed','yellowCards','redCards','ownGoals','penaltiesScored']){
-        const n=number(row[k]); if(n!==null) totals[k]=(totals[k]||0)+n;
+        const rawValue=k==='gamesPlayed'?(row.gamesPlayed??row.appearances??row.matches):k==='minutesPlayed'?(row.minutesPlayed??row.minutes):k==='yellowCards'?(row.yellowCards??row.yellow_cards):k==='redCards'?(row.redCards??row.red_cards):row[k];
+        const n=number(rawValue); if(n!==null) totals[k]=(totals[k]||0)+n;
       }
     }
     return {root,source,totals};
