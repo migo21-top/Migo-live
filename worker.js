@@ -1,4 +1,5 @@
 const API_BASE = 'https://api.pitchapi.dev/v1';
+const FOOTBALL_API_BASE = 'https://v3.football.api-sports.io';
 const TZ = 'Africa/Cairo';
 const FEATURED = [
   { key: 'england', aliases: ['premier league'], country: ['GB', 'GBR', 'ENG', 'UK'], label: 'الدوري الإنجليزي الممتاز' },
@@ -169,6 +170,33 @@ async function upstream(path, key, ctx, ttl = 0) {
   }
   return body;
 }
+async function footballUpstream(path, key, ctx, ttl = 0) {
+  const url = `${FOOTBALL_API_BASE}${path}`;
+  const cacheKey = new Request(url, { method: 'GET' });
+  if (ttl > 0 && typeof caches !== 'undefined' && caches.default) {
+    const cached = await caches.default.match(cacheKey);
+    if (cached) return cached.json();
+  }
+  const response = await fetch(url, { method: 'GET', headers: { 'x-apisports-key': key } });
+  let body;
+  try { body = await response.json(); }
+  catch { throw Object.assign(new Error('استجابة غير صالحة من API-Football.'), { status: 502 }); }
+  if (!response.ok || (Array.isArray(body?.errors) && body.errors.length)) {
+    const detail = Array.isArray(body?.errors) ? body.errors.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join('، ') : '';
+    throw Object.assign(new Error(detail || `API-Football HTTP ${response.status}`), { status: response.status || 502, details: body?.errors || null });
+  }
+  if (ttl > 0 && typeof caches !== 'undefined' && caches.default) {
+    const cachedResponse = new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json', 'cache-control': `public, max-age=${ttl}` } });
+    const put = caches.default.put(cacheKey, cachedResponse);
+    if (ctx?.waitUntil) ctx.waitUntil(put); else await put;
+  }
+  return body;
+}
+function footballPlayerShape(row) {
+  const p = row?.player || row || {};
+  const stats = Array.isArray(row?.statistics) ? row.statistics : [];
+  return { id: p.id, name: p.name || [p.firstname, p.lastname].filter(Boolean).join(' '), firstname: p.firstname || '', lastname: p.lastname || '', age: p.age ?? null, nationality: p.nationality || null, height: p.height || null, weight: p.weight || null, injured: !!p.injured, photo: p.photo || (p.id ? `https://media.api-sports.io/football/players/${p.id}.png` : null), statistics: stats };
+}
 async function getCatalogue(key, ctx) {
   const body = await upstream('/leagues', key, ctx, 86400);
   return arr(unwrap(body));
@@ -195,13 +223,41 @@ export default {
     if (request.method !== 'GET') return json({ error: 'Method not allowed' }, 405);
     if (url.pathname === '/api/health') {
       const configured = !!env.PITCHAPI_KEY;
-      return json({ ok: configured, configured, provider: 'PitchAPI', plan: 'Free', quota: '15,000 requests/day; 600/min; live snapshot 60/min', capabilities: {
+      return json({ ok: configured, configured, playerProviderConfigured: !!env.API_FOOTBALL_KEY, providers: { matches: 'PitchAPI', players: 'API-Football' }, provider: 'PitchAPI', plan: 'Free', quota: '15,000 requests/day; 600/min; live snapshot 60/min', capabilities: {
         fixtures: true, liveSnapshot: true, events: true, lineups: true, matchTeamStatistics: true,
         perMatchPlayerStatistics: true, playerProfilesById: true, playerNameSearch: false,
         seasonCareerStatistics: false, transfers: false, trophies: false, aiAssistant: false
       }, featuredLeagues: FEATURED.map(x => x.key), competitions: 'all catalogued PitchAPI competitions' });
     }
     const key = env.PITCHAPI_KEY;
+    const footballKey = env.API_FOOTBALL_KEY;
+    if (url.pathname.startsWith('/api/player-')) {
+      if (!footballKey) return json({ error: 'مفتاح API-Football غير مضبوط. أضف Secret باسم API_FOOTBALL_KEY في Cloudflare.' }, 503);
+      try {
+        if (url.pathname === '/api/player-search') {
+          const q = (url.searchParams.get('search') || '').trim();
+          if (q.length < 4) return json({ data: [], meta: { note: 'اكتب 4 أحرف على الأقل للبحث عن اللاعب.' } });
+          const body = await footballUpstream(`/players/profiles?search=${encodeURIComponent(q)}`, footballKey, ctx, 21600);
+          const data = (Array.isArray(body?.response) ? body.response : []).map(footballPlayerShape).filter(p => p.id);
+          return json({ data, meta: { provider: 'API-Football', total: body?.results ?? data.length, page: body?.paging?.current || 1 } });
+        }
+        if (url.pathname === '/api/player-profile') {
+          const id = url.searchParams.get('id') || '';
+          if (!/^\d+$/.test(id)) return json({ error: 'معرّف لاعب API-Football غير صحيح.' }, 400);
+          const profileBody = await footballUpstream(`/players/profiles?player=${encodeURIComponent(id)}`, footballKey, ctx, 86400);
+          const profileRow = Array.isArray(profileBody?.response) ? profileBody.response[0] : null;
+          const season = url.searchParams.get('season') || String(new Date().getUTCFullYear());
+          let statsBody = null;
+          if (/^\d{4}$/.test(season)) {
+            try { statsBody = await footballUpstream(`/players?id=${encodeURIComponent(id)}&season=${encodeURIComponent(season)}`, footballKey, ctx, 21600); } catch (_) { statsBody = null; }
+          }
+          const statsRow = Array.isArray(statsBody?.response) ? statsBody.response[0] : null;
+          const shaped = footballPlayerShape(statsRow || profileRow || {});
+          if (profileRow && !shaped.photo) shaped.photo = footballPlayerShape(profileRow).photo;
+          return json({ data: { ...shaped, statistics: statsRow?.statistics || shaped.statistics || [], provider: 'API-Football', season, profileAvailable: !!profileRow, statisticsAvailable: !!statsRow } });
+        }
+      } catch (error) { return errorResponse(error, error.status || 502); }
+    }
     if (!key) return json({ error: 'مفتاح PitchAPI غير مضبوط. أضف Secret باسم PITCHAPI_KEY في Cloudflare.' }, 503);
 
     try {
