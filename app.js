@@ -197,12 +197,9 @@ async function initLiveCenter() {
   }
 
   function renderMatches() {
-    const filtered = getFilteredMatches();
-    if (!filtered.length) {
-      listEl.innerHTML = `<div class="panel live-empty">لا توجد مباريات مطابقة للفلتر أو القسم المحدد.</div>`;
-      loadMoreBtn.hidden = true;
-      return;
-    }
+    const MATCH_DETAILS_URL = window.PLAYR_DETAILS_BASE || "match.html";
+location.href = `${MATCH_DETAILS_URL}?id=${encodeURIComponent(id)}`;
+
 
     const slice = filtered.slice(0, visibleCount);
     listEl.innerHTML = slice.map((m) => {

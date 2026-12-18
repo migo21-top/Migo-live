@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>PLAYR — Match Details</title>
+  <link rel="stylesheet" href="style.css">
+  <style>
+    .md-top{display:flex;justify-content:space-between;align-items:center;padding:16px 0}
+    .md-hero{display:grid;grid-template-columns:1fr auto 1fr;gap:16px;align-items:center;text-align:center;padding:18px;border:1px solid var(--line);border-radius:18px;background:var(--surface)}
+    .md-team img{width:64px;height:64px;object-fit:contain}
+    .md-countdown{margin-top:8px;padding:6px 12px;border-radius:10px;background:var(--surface-2);font-weight:800;font-variant-numeric:tabular-nums}
+    .md-tabs{display:flex;gap:18px;overflow-x:auto;border-bottom:1px solid var(--line);margin:18px 0}
+    .md-tab{background:none;border:0;color:var(--muted);padding:10px 2px;font-weight:700;cursor:pointer;white-space:nowrap;border-bottom:2px solid transparent}
+    .md-tab.active{color:var(--text);border-bottom-color:var(--green)}
+    .md-rows{display:grid;gap:10px}
+    .md-row{display:flex;justify-content:space-between;align-items:center;padding:14px 16px;border-radius:14px;background:var(--surface);border:1px solid rgba(255,255,255,.06)}
+    .md-row span:first-child{color:var(--muted)}
+    .form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+    .form-box{padding:14px;border-radius:14px;background:var(--surface);border:1px solid var(--line);display:flex;gap:8px;justify-content:center}
+    .pill{width:28px;height:28px;border-radius:999px;display:grid;place-items:center;font-size:12px;font-weight:800;color:#fff}
+    .pill.W{background:#16a34a}.pill.L{background:#dc2626}.pill.D{background:#64748b}
+    @media(max-width:640px){.form-grid{grid-template-columns:1fr}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="md-top">
+      <a class="btn" id="back-to-matches" href="live.html">‹ Matches</a>
+      <span class="muted" id="md-status">Loading...</span>
+    </div>
+
+    <section class="md-hero" id="md-hero">
+      <div class="md-team"><img id="home-logo" alt=""><div id="home-name">—</div></div>
+      <div>
+        <div class="muted" id="md-kickoff">--:--</div>
+        <div class="md-countdown" id="md-timer">-- : -- : --</div>
+      </div>
+      <div class="md-team"><img id="away-logo" alt=""><div id="away-name">—</div></div>
+    </section>
+
+    <div class="md-tabs" role="tablist">
+      <button class="md-tab active" data-pane="details" type="button">Details</button>
+      <button class="md-tab" data-pane="lineups" type="button">Probable Lineups</button>
+      <button class="md-tab" data-pane="news" type="button">News</button>
+      <button class="md-tab" data-pane="fanzone" type="button">Fan Zone</button>
+      <button class="md-tab" data-pane="standings" type="button">Standings</button>
+    </div>
+
+    <section id="pane-details">
+      <h3 style="margin:0 0 10px">Match Details</h3>
+      <div class="md-rows" id="md-rows"></div>
+      <h3 style="margin:22px 0 10px">Last 5 Matches for each team</h3>
+      <div class="form-grid" id="md-form"></div>
+      <h3 style="margin:22px 0 10px">H2H</h3>
+      <div class="panel" id="md-h2h">Not available from API yet.</div>
+    </section>
+
+    <section id="pane-lineups" hidden><div class="panel" id="md-lineups">Loading lineups...</div></section>
+    <section id="pane-news" hidden><div class="panel">No match news feed connected yet.</div></section>
+    <section id="pane-fanzone" hidden><div class="panel">Fan Zone is not available from API yet.</div></section>
+    <section id="pane-standings" hidden><div class="panel">Standings endpoint is not connected yet.</div></section>
+  </div>
+
+  <script>
+    const API_BASE = window.PLAYR_API_BASE || ""; // ضع رابط Worker المباريات هنا إذا كان على دومين مختلف
+    const id = new URLSearchParams(location.search).get("id");
+    const na = "Not available";
+    const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+    document.querySelectorAll(".md-tab").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".md-tab").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        ["details","lineups","news","fanzone","standings"].forEach(p => {
+          document.getElementById("pane-" + p).hidden = (p !== btn.dataset.pane);
+        });
+      });
+    });
+
+    function startCountdown(isoDate) {
+      const el = document.getElementById("md-timer");
+      const target = new Date(isoDate).getTime();
+      if (!Number.isFinite(target)) { el.textContent = "LIVE / FT"; return; }
+      const tick = () => {
+        const diff = target - Date.now();
+        if (diff <= 0) { el.textContent = "STARTED"; return; }
+        const h = String(Math.floor(diff / 3600000)).padStart(2, "0");
+        const m = String(Math.floor((diff % 3600000) / 60000)).padStart(2, "0");
+        const s = String(Math.floor((diff % 60000) / 1000)).padStart(2, "0");
+        el.textContent = `${h} : ${m} : ${s}`;
+      };
+      tick();
+      setInterval(tick, 1000);
+    }
+
+    function renderForm(arr) {
+      if (!Array.isArray(arr) || !arr.length) return `<span class="muted">${na}</span>`;
+      return arr.slice(-5).map(x => {
+        const k = String(x || "").toUpperCase();
+        const cls = ["W","D","L"].includes(k) ? k : "D";
+        return `<span class="pill ${cls}">${esc(cls)}</span>`;
+      }).join("");
+    }
+
+    async function loadMatch() {
+      if (!id || !/^\d+$/.test(id)) {
+        document.getElementById("md-status").textContent = "Invalid match ID";
+        return;
+      }
+      const [mRes, lRes] = await Promise.all([
+        fetch(`${API_BASE}/api/matches/${id}`).then(r => r.ok ? r.json() : null).catch(() => null),
+        fetch(`${API_BASE}/api/lineups/${id}`).then(r => r.ok ? r.json() : null).catch(() => null)
+      ]);
+      const m = mRes?.data || mRes || {};
+      const home = m.homeTeam || {};
+      const away = m.awayTeam || {};
+
+      document.getElementById("home-name").textContent = home.name || "Home";
+      document.getElementById("away-name").textContent = away.name || "Away";
+      if (home.logo) document.getElementById("home-logo").src = home.logo;
+      if (away.logo) document.getElementById("away-logo").src = away.logo;
+
+      const dt = m.date ? new Date(m.date) : null;
+      document.getElementById("md-kickoff").textContent = dt
+        ? dt.toLocaleTimeString("en-US", { timeZone: "Africa/Cairo", hour: "2-digit", minute: "2-digit" })
+        : "--:--";
+      if (m.date) startCountdown(m.date);
+
+      const rows = [
+        ["Competition", m.league?.name || na],
+        ["Round", m.round || m.stage || na],
+        ["Stadium", m.venue?.name || na],
+        ["Channel", m.channel || m.broadcast || na],
+        ["Commentator", m.commentator || na],
+        ["Referee", m.referee?.name || m.referee || na],
+        ["Time", dt ? dt.toLocaleTimeString("en-US", { timeZone: "Africa/Cairo", hour: "2-digit", minute: "2-digit" }) + " (GMT +2)" : na],
+        ["Date", dt ? dt.toLocaleDateString("en-CA", { timeZone: "Africa/Cairo" }) : na]
+      ];
+      document.getElementById("md-rows").innerHTML = rows.map(([k,v]) =>
+        `<div class="md-row"><span>${esc(k)}</span><strong>${esc(v)}</strong></div>`
+      ).join("");
+
+      document.getElementById("md-form").innerHTML = `
+        <div class="form-box">${renderForm(m.homeForm || m.lastFive?.home)}</div>
+        <div class="form-box">${renderForm(m.awayForm || m.lastFive?.away)}</div>`;
+
+      document.getElementById("md-lineups").textContent = lRes
+        ? JSON.stringify(lRes.data || lRes, null, 2)
+        : "Lineups not available from API yet.";
+      document.getElementById("md-status").textContent = "Synced";
+    }
+    loadMatch();
+  </script>
+</body>
+</html>
