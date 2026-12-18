@@ -1,59 +1,47 @@
 <!doctype html>
 <html lang="ar" dir="rtl">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>PLAYR — اللاعبون</title><link rel="stylesheet" href="style.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>PLAYR — اللاعبون</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="app.js"></script>
 </head>
 <body>
-<div class="wrap">
-<header class="top">
-<a class="brand" href="index.html">PLAYR<span>.</span></a>
-<nav class="nav"><a href="index.html">الرئيسية</a><a href="players.html">اللاعبون</a><a href="live.html">المباريات</a><a href="ai.html">المساعد الذكي</a></nav>
-</header>
-<main>
-<section class="hero">
-<div class="eyebrow">PLAYER DATABASE</div>
-<h1>اكتشف <span style="color:var(--green)">اللاعبين</span></h1>
-<p>ابحث في قاعدة بيانات اللاعبين المتصلة بـ Highlightly.</p>
-<div class="search">
-<input id="search" placeholder="اكتب اسم اللاعب بالإنجليزية أو العربية">
-<button class="btn primary" id="searchBtn">بحث</button>
-</div>
-<p id="status" class="muted">اكتب اسم لاعب للبحث.</p>
-</section>
-<div class="grid" id="players-grid"></div>
-</main>
-<footer class="footer">PLAYR — بيانات اللاعبين من Highlightly.</footer>
-</div>
-<script>
-const $ = id => document.getElementById(id);
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let timer;
-async function searchPlayers(){
-  const name = $('search').value.trim();
-  if (!name) { $('status').textContent='اكتب اسم اللاعب أولاً.'; $('players-grid').innerHTML=''; return; }
-  $('status').textContent='جارٍ البحث عن اللاعبين...';
-  $('players-grid').innerHTML='';
-  try {
-    const response = await fetch('/api/players?name='+encodeURIComponent(name)+'&limit=20');
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.message || result.error || ('HTTP '+response.status));
-    const rows = Array.isArray(result) ? result : (result.data || []);
-    if (!rows.length) { $('status').textContent='لم يتم العثور على لاعب بهذا الاسم. جرّب كتابة الاسم بالإنجليزية.'; return; }
-    $('status').textContent=`تم العثور على ${rows.length} لاعب`;
-    $('players-grid').innerHTML = rows.map(p => `
-      <article class="card" style="padding:20px">
-        ${p.logo ? `<img src="${esc(p.logo)}" alt="" style="width:64px;height:64px;object-fit:contain" loading="lazy">` : ''}
-        <h3>${esc(p.name || 'لاعب')}</h3>
-        <div class="muted">${esc(p.fullName || '')}</div>
-        <div class="muted" style="margin-top:8px">رقم اللاعب: ${esc(p.id)}</div>
-      </article>`).join('');
-  } catch (error) {
-    $('status').textContent='تعذر تحميل اللاعبين: '+error.message;
-  }
-}
-$('searchBtn').addEventListener('click', searchPlayers);
-$('search').addEventListener('keydown', e => { if(e.key==='Enter') searchPlayers(); });
-$('search').addEventListener('input', () => { clearTimeout(timer); timer=setTimeout(() => { if($('search').value.trim().length>=3) searchPlayers(); }, 500); });
-</script>
-</body></html>
+  <div class="wrap">
+    <header class="top">
+      <a class="brand" href="index.html">PLAYR<span>.</span></a>
+      <nav class="nav">
+        <a href="index.html" data-t="home">الرئيسية</a>
+        <a href="players.html" class="active" data-t="players">اللاعبون</a>
+        <a href="live.html">المباريات</a>
+        <a href="ai.html" data-t="ai">المساعد الذكي</a>
+        <button class="btn" onclick="toggleLang()" data-lang>English</button>
+      </nav>
+    </header>
+    <main id="players-page">
+      <section class="hero">
+        <div class="eyebrow">PLAYER ENCYCLOPEDIA</div>
+        <h1>اكتشف <span style="color:var(--green)">اللاعبين</span></h1>
+        <p>موسوعة لاعبين متصلة بـ Highlightly عبر Cloudflare Worker بدون بيانات تجريبية ثابتة.</p>
+        <div class="search">
+          <input id="player-search-input" placeholder="اكتب اسم اللاعب بالإنجليزية مثل: Salah, Messi, Haaland">
+          <button class="btn primary" id="player-search-btn" type="button">بحث</button>
+        </div>
+        <p id="players-status" class="muted" style="margin-top:12px">اكتب اسم لاعب للبحث في Highlightly.</p>
+      </section>
+
+      <section id="compare-panel" class="panel" hidden>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+          <h2 style="margin:0;font-size:18px">مقارنة بين لاعبين</h2>
+          <button class="btn" id="clear-compare-btn" type="button">مسح المقارنة</button>
+        </div>
+        <div id="compare-content" style="margin-top:14px"></div>
+      </section>
+
+      <div class="grid" id="players-api-grid"></div>
+    </main>
+    <footer class="footer">PLAYR — بيانات اللاعبين تُجلب مباشرة من Highlightly عبر Cloudflare Worker.</footer>
+  </div>
+</body>
+</html>

@@ -1,2 +1,29 @@
-<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PLAYR — Football Intelligence</title><link rel="stylesheet" href="style.css"><script defer src="app.js"></script></head><body><div class="wrap"><header class="top"><a class="brand" href="index.html">PLAYR<span>.</span></a><nav class="nav"><a href="index.html" data-t="home">الرئيسية</a><a href="players.html" data-t="players">اللاعبون</a><a href="ai.html" data-t="ai">المساعد الذكي</a><button class="btn" onclick="toggleLang()" data-lang>English</button><a href="live.html">المباريات</a></nav></header>
-<main><div class="page-title" data-t="players"></div><div id="profile-content"></div><div class="notice" data-t="notice"></div></main><footer class="footer" data-t="foot">PLAYR نسخة محلية تجريبية — الأرقام والسير المعروضة أمثلة وليست بيانات مباشرة أو موثقة.</footer></div></body></html>
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>PLAYR — ملف اللاعب</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <div class="wrap">
+    <header class="top">
+      <a class="brand" href="index.html">PLAYR<span>.</span></a>
+      <nav class="nav">
+        <a href="index.html" data-t="home">الرئيسية</a>
+        <a href="players.html" class="active" data-t="players">اللاعبون</a>
+        <a href="live.html">المباريات</a>
+        <a href="ai.html" data-t="ai">المساعد الذكي</a>
+        <button class="btn" onclick="toggleLang()" data-lang>English</button>
+      </nav>
+    </header>
+    <main id="player-profile-page">
+      <div class="page-title" data-t="players">اللاعبون</div>
+      <div id="profile-content"><div class="panel muted">جارٍ تحميل بيانات اللاعب...</div></div>
+    </main>
+    <footer class="footer">PLAYR — بيانات اللاعبين تُجلب مباشرة من Highlightly عبر Cloudflare Worker.</footer>
+  </div>
+</body>
+</html>

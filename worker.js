@@ -107,7 +107,8 @@ export default {
             "/api/statistics/:id",
             "/api/lineups/:id",
             "/api/players",
-            "/api/players/:id"
+            "/api/players/:id",
+            "/api/players/:id/statistics"
           ]
         }, 200, "no-store");
       }
@@ -119,7 +120,6 @@ export default {
       }
 
       try {
-        // Matches list
         if (url.pathname === "/api/matches") {
           const params = new URLSearchParams();
           for (const [k, v] of url.searchParams) {
@@ -131,59 +131,34 @@ export default {
           return await fetchHighlightly("/matches", params, env.HIGHLIGHTLY_API_KEY, ttl, ctx);
         }
 
-        // Single match details
         const matchDetail = url.pathname.match(/^\/api\/matches\/(\d+)$/);
         if (matchDetail) {
           const id = matchDetail[1];
           if (!isValidId(id)) return jsonResponse({ error: "Invalid match ID" }, 400);
-          return await fetchFirstAvailable(
-            [`/matches/${id}`],
-            env.HIGHLIGHTLY_API_KEY,
-            45,
-            ctx
-          );
+          return await fetchFirstAvailable([`/matches/${id}`], env.HIGHLIGHTLY_API_KEY, 45, ctx);
         }
 
-        // Match events / timeline
         const eventsMatch = url.pathname.match(/^\/api\/(?:events|matches\/(\d+)\/events)(?:\/(\d+))?$/);
         if (eventsMatch) {
           const id = eventsMatch[1] || eventsMatch[2];
           if (!isValidId(id)) return jsonResponse({ error: "Invalid match ID" }, 400);
-          return await fetchFirstAvailable(
-            [`/events/${id}`, `/matches/${id}/events`, `/highlights/${id}`],
-            env.HIGHLIGHTLY_API_KEY,
-            30,
-            ctx
-          );
+          return await fetchFirstAvailable([`/events/${id}`, `/matches/${id}/events`, `/highlights/${id}`], env.HIGHLIGHTLY_API_KEY, 30, ctx);
         }
 
-        // Match statistics
         const statsMatch = url.pathname.match(/^\/api\/(?:statistics|matches\/(\d+)\/statistics)(?:\/(\d+))?$/);
         if (statsMatch) {
           const id = statsMatch[1] || statsMatch[2];
           if (!isValidId(id)) return jsonResponse({ error: "Invalid match ID" }, 400);
-          return await fetchFirstAvailable(
-            [`/statistics/${id}`, `/matches/${id}/statistics`],
-            env.HIGHLIGHTLY_API_KEY,
-            45,
-            ctx
-          );
+          return await fetchFirstAvailable([`/statistics/${id}`, `/matches/${id}/statistics`], env.HIGHLIGHTLY_API_KEY, 45, ctx);
         }
 
-        // Match lineups
         const lineupsMatch = url.pathname.match(/^\/api\/(?:lineups|matches\/(\d+)\/lineups)(?:\/(\d+))?$/);
         if (lineupsMatch) {
           const id = lineupsMatch[1] || lineupsMatch[2];
           if (!isValidId(id)) return jsonResponse({ error: "Invalid match ID" }, 400);
-          return await fetchFirstAvailable(
-            [`/lineups/${id}`, `/matches/${id}/lineups`],
-            env.HIGHLIGHTLY_API_KEY,
-            300,
-            ctx
-          );
+          return await fetchFirstAvailable([`/lineups/${id}`, `/matches/${id}/lineups`], env.HIGHLIGHTLY_API_KEY, 300, ctx);
         }
 
-        // Players search
         if (url.pathname === "/api/players") {
           const params = new URLSearchParams();
           for (const [k, v] of url.searchParams) {
@@ -192,12 +167,18 @@ export default {
           return await fetchHighlightly("/players", params, env.HIGHLIGHTLY_API_KEY, 600, ctx);
         }
 
-        // Player details
         const playerMatch = url.pathname.match(/^\/api\/players\/(\d+)$/);
         if (playerMatch) {
           const id = playerMatch[1];
           if (!isValidId(id)) return jsonResponse({ error: "Invalid player ID" }, 400);
           return await fetchHighlightly(`/players/${id}`, null, env.HIGHLIGHTLY_API_KEY, 900, ctx);
+        }
+
+        const playerStatsMatch = url.pathname.match(/^\/api\/players\/(\d+)\/statistics$/);
+        if (playerStatsMatch) {
+          const id = playerStatsMatch[1];
+          if (!isValidId(id)) return jsonResponse({ error: "Invalid player ID" }, 400);
+          return await fetchFirstAvailable([`/players/${id}/statistics`, `/players/statistics/${id}`], env.HIGHLIGHTLY_API_KEY, 900, ctx);
         }
 
         return jsonResponse({ error: "Unknown API route" }, 404);
