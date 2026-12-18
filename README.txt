@@ -3,7 +3,7 @@ PLAYR — Cloudflare Workers static assets
 Repository layout:
 - wrangler.jsonc
 - package.json
-- public/index.html and the other site files
+- index.html and the other site files in the repository root
 
 Cloudflare Workers Builds settings:
 - Production branch: main
