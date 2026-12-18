@@ -15,7 +15,7 @@ const json = (data, status = 200, extra = {}) => new Response(JSON.stringify(dat
   headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'access-control-allow-origin': '*', ...extra }
 });
 const unwrap = body => body && Object.prototype.hasOwnProperty.call(body, 'data') ? body.data : body;
-const arr = value => Array.isArray(value) ? value : Array.isArray(value?.matches) ? value.matches : Array.isArray(value?.leagues) ? value.leagues : Array.isArray(value?.events) ? value.events : Array.isArray(value?.players) ? value.players : [];
+const arr = value => Array.isArray(value) ? value : Array.isArray(value?.matches) ? value.matches : Array.isArray(value?.data) ? value.data : Array.isArray(value?.results) ? value.results : Array.isArray(value?.items) ? value.items : Array.isArray(value?.leagues) ? value.leagues : Array.isArray(value?.events) ? value.events : Array.isArray(value?.players) ? value.players : [];
 const isId = (value, prefix) => new RegExp(`^${prefix}_[A-Za-z0-9]{6}$`).test(String(value || ''));
 const dateOnly = value => /^\d{4}-\d{2}-\d{2}$/.test(String(value || ''));
 const asText = value => value == null ? '' : String(value);
@@ -214,8 +214,21 @@ export default {
         // Search every season exposed by the catalogue (normally current + previous),
         // not just today's fixtures or only the newest season.
         const seasonJobs = catalogue.flatMap(league => {
-          const raw = Array.isArray(league.seasons) ? league.seasons : [league.seasons];
-          const seasons = [...new Set(raw.map(x => typeof x === 'string' ? x : (x?.name || x?.season || x?.label || '')).filter(Boolean))];
+          // PitchAPI catalogue versions may expose seasons as strings, objects,
+          // a singular season/current_season field, or year fields.
+          const raw = [
+            ...(Array.isArray(league.seasons) ? league.seasons : league.seasons ? [league.seasons] : []),
+            league.current_season, league.season, league.currentSeason,
+            league.season_name, league.season_year, league.year
+          ].filter(x => x != null);
+          const seasons = [...new Set(raw.map(x => {
+            if (typeof x === 'string' || typeof x === 'number') return String(x);
+            return x?.name || x?.season || x?.label || x?.year || x?.season_id || x?.id || x?.value || '';
+          }).map(x => String(x).trim()).filter(Boolean))];
+          if (!seasons.length) {
+            const year = new Date().getUTCFullYear();
+            seasons.push(String(year), String(year - 1));
+          }
           return seasons.map(season => ({ league, season }));
         });
         const settled = await Promise.allSettled(seasonJobs.map(async ({ league, season }) => {
@@ -229,9 +242,9 @@ export default {
           successfulSeasonLists++;
           for (const { match: m, league } of result.value) {
             for (const [side, t] of [['home', m.home_team], ['away', m.away_team]]) {
-              if (!t?.id || !String(t.name || '').toLocaleLowerCase().includes(query)) continue;
+              if (!t?.id || !String(t.name || t.short_name || t.display_name || '').toLocaleLowerCase().includes(query)) continue;
               const old = teams.get(t.id);
-              const item = { id: t.id, name: t.name, image_url: t.image_url || null, league: league.label, country: league.country_name, matchId: m.id, side, time: m.time_utc || '' };
+              const item = { id: t.id, name: t.name || t.short_name || t.display_name, image_url: t.image_url || null, league: league.label, country: league.country_name, matchId: m.id, side, time: m.time_utc || '' };
               if (!old || Date.parse(item.time || 0) > Date.parse(old.time || 0)) teams.set(t.id, item);
             }
           }

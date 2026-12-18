@@ -401,3 +401,12 @@ main{min-height:calc(100vh - 150px)}
 .pitch-row-goalkeeper{flex:0 0 76px;min-height:76px;justify-content:center;align-items:center;}
 .pitch-row .pitch-player{flex:0 1 82px;max-width:82px;}
 @media(max-width:700px){.football-pitch{min-height:500px;padding:22px 5px 14px}.pitch-row{min-height:66px;gap:1px}.pitch-row-goalkeeper{flex-basis:68px;min-height:68px}.pitch-row .pitch-player{flex-basis:64px;max-width:64px}}
+
+/* Simple lineup list: goalkeeper, defense, midfield, attack. */
+.lineup-simple{padding:16px;background:var(--panel,rgba(255,255,255,.04));border:1px solid var(--border,rgba(255,255,255,.12));border-radius:14px}
+.lineup-list-section{margin:14px 0}
+.lineup-list-section h4{margin:0 0 7px;font-size:15px}
+.lineup-list-section ol{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.lineup-list-section li{display:flex;align-items:center;gap:8px;padding:7px 9px;border-radius:9px;background:rgba(127,127,127,.10);font-size:13px;min-width:0}
+.lineup-number{display:inline-flex;align-items:center;justify-content:center;min-width:25px;height:25px;border-radius:6px;background:rgba(127,127,127,.2);font-weight:800}
+@media(max-width:700px){.lineup-list-section ol{grid-template-columns:1fr}}

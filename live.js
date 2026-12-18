@@ -79,69 +79,68 @@
   }
   function pitch(teamObj, side, matchId) {
     const sourceRows = Array.isArray(teamObj?.initialLineup) ? teamObj.initialLineup : [];
-    const originalRows = sourceRows.map(r => Array.isArray(r) ? r : [r]).filter(r => r.length);
-    const players = originalRows.flat().filter(Boolean);
+    const players = sourceRows.flatMap(r => Array.isArray(r) ? r : [r]).filter(Boolean);
     if (!players.length) return `<div class="lineup-box"><h4>${esc(teamName(teamObj))}</h4><p class="muted">التشكيلة غير متاحة لهذه المباراة حتى الآن.</p></div>`;
-    // PitchAPI position_id on starters is a formation-slot number, NOT a role.
-    // Use normalized pitch_y coordinates to preserve actual defensive/midfield/attack spacing.
-    const coordinateRows = () => {
-      const withCoords = players.filter(p => Number.isFinite(Number(p.pitch_y)) && Number(p.pitch_y) >= 0 && Number(p.pitch_y) <= 1);
-      if (withCoords.length < Math.max(6, Math.floor(players.length * 0.65))) return null;
-      const sorted = [...withCoords].sort((a,b) => Number(a.pitch_y) - Number(b.pitch_y));
+
+    // Render a simple numbered list: goalkeeper, defenders, midfielders, attackers.
+    // Starter position_id is a formation slot, not a positional category. Infer the
+    // keeper row from pitch coordinates and match the remaining row sizes to formation.
+    const formation = String(teamObj.formation || '').split('-').map(Number).filter(n => Number.isInteger(n) && n > 0);
+    const coords = players.filter(p => Number.isFinite(Number(p.pitch_y)) && Number(p.pitch_y) >= 0 && Number(p.pitch_y) <= 1);
+    let keeper = [], outfieldRows = [];
+    if (coords.length >= Math.max(7, Math.floor(players.length * 0.7))) {
+      const sorted = [...coords].sort((a,b) => Number(a.pitch_y) - Number(b.pitch_y));
       const clusters = [];
       for (const player of sorted) {
         const y = Number(player.pitch_y);
-        let row = clusters.find(r => Math.abs(r.center - y) <= 0.075);
-        if (!row) { row = { center: y, players: [] }; clusters.push(row); }
+        let row = clusters.find(r => Math.abs(r.center-y) <= 0.075);
+        if (!row) { row = { center:y, players:[] }; clusters.push(row); }
         row.players.push(player);
-        row.center = row.players.reduce((n,x) => n + Number(x.pitch_y), 0) / row.players.length;
+        row.center = row.players.reduce((n,p) => n + Number(p.pitch_y), 0) / row.players.length;
       }
-      if (clusters.length < 3) return null;
-      // Determine which end is the goalkeeper by matching the remaining line sizes
-      // against the declared formation. This handles home/away teams whose y-axis
-      // runs in opposite directions; the keeper is always rendered at the bottom.
-      const formation = String(teamObj.formation || '').split('-').map(Number).filter(n => Number.isInteger(n) && n > 0);
-      const mismatch = rows => {
+      const score = rows => {
         if (!formation.length || rows.length !== formation.length) return 999;
-        const direct = rows.reduce((n,r,i) => n + Math.abs(r.players.length - formation[i]), 0);
-        const reverse = rows.reduce((n,r,i) => n + Math.abs(r.players.length - formation[formation.length - 1 - i]), 0);
-        return Math.min(direct, reverse);
+        return Math.min(
+          rows.reduce((n,r,i)=>n+Math.abs(r.players.length-formation[i]),0),
+          rows.reduce((n,r,i)=>n+Math.abs(r.players.length-formation[formation.length-1-i]),0)
+        );
       };
-      const fromLow = clusters.slice(1), fromHigh = clusters.slice(0, -1);
-      const lowScore = mismatch(fromLow), highScore = mismatch(fromHigh);
-      let keeperIndex;
-      if (lowScore < highScore) keeperIndex = 0;
-      else if (highScore < lowScore) keeperIndex = clusters.length - 1;
-      else if (clusters[0].players.length !== clusters[clusters.length - 1].players.length) keeperIndex = clusters[0].players.length < clusters[clusters.length - 1].players.length ? 0 : clusters.length - 1;
-      else keeperIndex = 0; // documented coordinate convention fallback
-      const keeper = clusters[keeperIndex];
-      const outfield = clusters.filter((_,i) => i !== keeperIndex).sort((a,b) => keeperIndex === 0 ? b.center - a.center : a.center - b.center).map(r => r.players);
-      if (keeper.players.length > 2) return null;
-      return { keeper: keeper.players, outfield };
-    };
-    const coords = coordinateRows();
-    let orderedRows;
-    if (coords) {
-      const outfield = coords.outfield;
-      orderedRows = outfield.map((row, i) => ({ role: i === 0 ? 'attack' : i === outfield.length - 1 ? 'defence' : 'midfield', players: row.sort((a,b) => Number(a.pitch_x ?? 0.5) - Number(b.pitch_x ?? 0.5)) }));
-      orderedRows.push({ role: 'goalkeeper', players: coords.keeper });
-    } else {
-      // Last-resort layout from the formation string: one keeper plus the declared outfield lines.
-      const counts = String(teamObj.formation || '').split('-').map(Number).filter(n => Number.isInteger(n) && n > 0);
-      if (counts.length && counts.reduce((a,b)=>a+b,0) === players.length - 1) {
-        let cursor = 0;
-        const outfield = counts.map(n => { const row = players.slice(cursor, cursor+n); cursor += n; return row; }).reverse();
-        orderedRows = outfield.map((row,i)=>({ role:i===0?'attack':i===outfield.length-1?'defence':'midfield',players:row }));
-        orderedRows.push({ role:'goalkeeper', players: players.slice(cursor,cursor+1) });
-      } else {
-        // Keep every player visible and never mislabel formation-slot IDs as midfield roles.
-        const rows = originalRows.map(r=>r.filter(Boolean)).filter(r=>r.length);
-        orderedRows = rows.slice().reverse().map((row,i)=>({role:i===0?'attack':i===rows.length-1?'defence':'midfield',players:row}));
+      if (clusters.length >= 2) {
+        const low = clusters.slice(1), high = clusters.slice(0,-1);
+        const lowScore = score(low), highScore = score(high);
+        let keeperIndex;
+        if (lowScore < highScore) keeperIndex = 0;
+        else if (highScore < lowScore) keeperIndex = clusters.length-1;
+        else keeperIndex = clusters[0].players.length <= clusters[clusters.length-1].players.length ? 0 : clusters.length-1;
+        if (clusters[keeperIndex].players.length <= 2) {
+          keeper = clusters[keeperIndex].players;
+          outfieldRows = clusters.filter((_,i)=>i!==keeperIndex).sort((a,b)=>keeperIndex===0 ? b.center-a.center : a.center-b.center).map(r=>r.players);
+        }
       }
     }
+    if (!keeper.length) {
+      // Fallback: the goalkeeper is commonly first in the provider lineup payload.
+      keeper = [players[0]];
+      const remaining = players.slice(1);
+      if (formation.length && formation.reduce((a,b)=>a+b,0) === remaining.length) {
+        let at = 0;
+        const lines = formation.map(n => { const row=remaining.slice(at,at+n); at+=n; return row; });
+        outfieldRows = lines.reverse(); // defense -> midfield -> attack
+      } else {
+        const rows = sourceRows.map(r=>Array.isArray(r)?r:[r]).filter(r=>r.length);
+        outfieldRows = rows.slice().reverse().filter(r=>!r.includes(keeper));
+        if (!outfieldRows.length) outfieldRows = [remaining];
+      }
+    }
+    // Regardless of the provider's pitch orientation, show the requested reading order.
+    const labels = ['الدفاع','الوسط','الهجوم'];
+    const sections = [
+      { title:'حارس المرمى', players:keeper },
+      ...outfieldRows.map((row,i)=>({ title: labels[Math.min(i,2)] || 'خط إضافي', players:row }))
+    ];
+    const numberName = p => `<li><span class="lineup-number">${esc(p.number ?? '—')}</span><span>${esc(p.name || 'لاعب')}</span>${p.is_captain ? '<small class="captain-tag">C</small>' : ''}</li>`;
     const confirmation = teamObj.confirmed ? 'تشكيل مؤكد' : `تشكيل متوقع${teamObj.lineupType ? ` · ${esc(teamObj.lineupType)}` : ''}`;
-    const playerCard = p => `<a class="pitch-player" title="${esc(p.name)}" href="player.html?id=${encodeURIComponent(p.id || '')}&matchId=${encodeURIComponent(matchId)}"><span class="shirt-number">${esc(p.number ?? '—')}</span><span class="pitch-player-name">${esc(p.name || 'لاعب')}</span>${p.is_captain ? '<small class="captain-tag">C</small>' : ''}</a>`;
-    return `<div class="lineup-box"><div class="pitch-heading"><b>${esc(teamName(teamObj))}</b><span>${esc(teamObj.formation || 'التشكيل الأساسي')} · ${confirmation}</span></div><div class="football-pitch"><div class="pitch-half"></div><div class="pitch-circle"></div>${orderedRows.map(row => `<div class="pitch-row pitch-row-${row.role}">${row.players.map(playerCard).join('')}</div>`).join('')}</div><div class="bench-list"><b>البدلاء</b>${(teamObj.substitutes || []).length ? (teamObj.substitutes || []).map(p => `<span><a href="player.html?id=${encodeURIComponent(p.id || '')}&matchId=${encodeURIComponent(matchId)}">${esc(p.number ?? '—')} · ${esc(p.name)}</a></span>`).join('') : 'غير متاح'}</div></div>`;
+    return `<div class="lineup-box lineup-simple"><div class="pitch-heading"><b>${esc(teamName(teamObj))}</b><span>${esc(teamObj.formation || 'التشكيل الأساسي')} · ${confirmation}</span></div>${sections.filter(x=>x.players.length).map(section=>`<section class="lineup-list-section"><h4>${section.title}</h4><ol>${section.players.map(numberName).join('')}</ol></section>`).join('')}<div class="bench-list"><b>البدلاء</b>${(teamObj.substitutes || []).length ? (teamObj.substitutes || []).map(p => `<span>${esc(p.number ?? '—')} · ${esc(p.name)}</span>`).join('') : 'غير متاح'}</div></div>`;
   }
   function detailFacts(item, fallback) {
     const facts = [['موعد المباراة', item.date ? new Intl.DateTimeFormat('ar-EG', { dateStyle: 'full', timeStyle: 'short', timeZone: 'Africa/Cairo' }).format(new Date(item.date)) : null], ['الملعب', item.venue?.name || item.stadium], ['الحكم', typeof item.referee === 'string' ? item.referee : item.referee?.name], ['الجولة', item.round || item.round_name], ['الموسم', item.season]];
