@@ -94,7 +94,7 @@
     const sourceRows = Array.isArray(teamObj?.initialLineup) ? teamObj.initialLineup : [];
     const rows = sourceRows.map(r => Array.isArray(r) ? r : [r]).filter(r => r.length);
     const players = rows.flat();
-    if (!players.length) return `<div class="lineup-box"><h4>${esc(teamName(teamObj))}</h4><p class="muted">التشكيلة غير متاحة لهذه المباراة حتى الآن.</p></div>`;
+    if (!players.length) return `<div class="lineup-box"><h4>${esc(teamName(teamObj))}</h4><p class="muted">لم يتم الإعلان عن التشكيلة الرسمية بعد، أو أن بياناتها غير مكتملة.</p></div>`;
 
     // The API's starter position_id is a formation-grid slot, not a role.
     // Trust coordinate rows produced by the Worker and classify only the
@@ -151,7 +151,7 @@
       {title:'الوسط',players:midfield},
       {title:'الهجوم',players:attack}
     ];
-    const confirmation = teamObj.confirmed ? 'تشكيل مؤكد' : `تشكيل متوقع${teamObj.lineupType ? ` · ${esc(teamObj.lineupType)}` : ''}`;
+    const confirmation = 'التشكيلة الرسمية المؤكدة';
     return `<div class="lineup-box lineup-simple"><div class="pitch-heading"><b>${esc(teamName(teamObj))}</b><span>${esc(teamObj.formation || 'التشكيل الأساسي')} · ${confirmation}</span></div>${sections.filter(x=>x.players.length).map(section=>`<section class="lineup-list-section"><h4>${section.title}</h4><ol>${section.players.map(numberName).join('')}</ol></section>`).join('')}${!keeper.length ? '<p class="muted">بيانات المصدر لا تحدد صف الحارس بوضوح؛ لم يتم تخمينه.</p>' : ''}<div class="bench-list"><b>البدلاء</b>${(teamObj.substitutes || []).length ? (teamObj.substitutes || []).map(p => `<span>${esc(p.number ?? '—')} · ${esc(p.name)}</span>`).join('') : 'غير متاح'}</div></div>`;
   }
 
@@ -228,7 +228,7 @@
       const ev = eventRows(eventSource, item);
       const eventsHtml = ev.length ? ev.map(x => `<div class="live-event"><b>${esc(x.type)} · ${esc(x.player)}</b><small>${esc(x.minute)} ${esc(x.team)}${x.extra ? ` · ${esc(x.extra)}` : ''}</small></div>`).join('') : '<p class="muted">لا توجد أحداث مسجلة أو لم تُنشر بعد.</p>';
       const homeLine = lineups.homeTeam, awayLine = lineups.awayTeam;
-      const lineupsHtml = (homeLine || awayLine) ? `<div class="lineups-pitches">${homeLine ? pitch(homeLine, 'home', id) : '<div class="lineup-box">تشكيل صاحب الأرض غير متاح.</div>'}${awayLine ? pitch(awayLine, 'away', id) : '<div class="lineup-box">تشكيل الضيف غير متاح.</div>'}</div>` : '<div class="panel">التشكيلات غير متاحة لهذه المباراة أو لم تُنشر بعد.</div>';
+      const lineupsHtml = `<div class="lineups-pitches">${homeLine ? pitch(homeLine, 'home', id) : `<div class="lineup-box"><h4>${esc(teamName(homeOf(item)))}</h4><p class="muted">لم يتم الإعلان عن التشكيلة الرسمية بعد.</p></div>`}${awayLine ? pitch(awayLine, 'away', id) : `<div class="lineup-box"><h4>${esc(teamName(awayOf(item)))}</h4><p class="muted">لم يتم الإعلان عن التشكيلة الرسمية بعد.</p></div>`}</div>`;
       const matchScore = liveData?.score_home != null && liveData?.score_away != null ? `${liveData.score_home} - ${liveData.score_away}` : (item.state?.score?.current || score(m));
       const liveClock = liveData?.clock?.display ? ` · ${liveData.clock.display}` : '';
       const liveFreshness = liveData?.stale ? ' · بيانات آخر تحديث محفوظ' : '';

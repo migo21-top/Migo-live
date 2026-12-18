@@ -439,44 +439,25 @@ export default {
           const body = await upstream(`/matches/${id}/stats`, key, ctx, 300);
           return json({ data: normalizeStats(unwrap(body)) });
         }
-        // Prefer API-Football for lineups when configured: it provides explicit
-        // player position codes (G/D/M/F), unlike PitchAPI's numeric grid slots.
-        if (footballKey) {
-          try {
-            const matchBody = await upstream(`/matches/${id}`, key, ctx, 300);
-            const sourceMatch = unwrap(matchBody) || {};
-            const matchDate = String(sourceMatch.time_utc || '').slice(0, 10);
-            if (dateOnly(matchDate)) {
-              const fixturesBody = await footballUpstream(`/fixtures?date=${encodeURIComponent(matchDate)}`, footballKey, ctx, 300);
-              const fixtures = Array.isArray(fixturesBody?.response) ? fixturesBody.response : [];
-              const wantedHome = normalizeTeamName(sourceMatch.home_team?.name);
-              const wantedAway = normalizeTeamName(sourceMatch.away_team?.name);
-              const fixture = fixtures.find(f => {
-                const h = normalizeTeamName(f.teams?.home?.name), a = normalizeTeamName(f.teams?.away?.name);
-                return h && a && ((h === wantedHome && a === wantedAway) || (h.includes(wantedHome) && a.includes(wantedAway)) || (wantedHome.includes(h) && wantedAway.includes(a)));
-              });
-              if (fixture?.fixture?.id) {
-                const lineupBody = await footballUpstream(`/fixtures/lineups?fixture=${encodeURIComponent(fixture.fixture.id)}`, footballKey, ctx, 300);
-                const rows = Array.isArray(lineupBody?.response) ? lineupBody.response : [];
-                const homeName = normalizeTeamName(sourceMatch.home_team?.name), awayName = normalizeTeamName(sourceMatch.away_team?.name);
-                const homeRow = rows.find(r => normalizeTeamName(r.team?.name) === normalizeTeamName(fixture.teams?.home?.name));
-                const awayRow = rows.find(r => normalizeTeamName(r.team?.name) === normalizeTeamName(fixture.teams?.away?.name));
-                if (homeRow || awayRow) return json({ data: {
-                  homeTeam: footballLineupSide(homeRow), awayTeam: footballLineupSide(awayRow),
-                  homeConfirmed: !!homeRow, awayConfirmed: !!awayRow,
-                  homeTeamRef: teamRef(sourceMatch.home_team), awayTeamRef: teamRef(sourceMatch.away_team),
-                  provider: 'API-Football', sourceFixtureId: fixture.fixture.id
-                } });
-              }
-            }
-          } catch (_) { /* fall back to PitchAPI if no matching fixture or lineup */ }
-        }
-        const [body, catalogue] = await Promise.all([upstream(`/matches/${id}/lineups`, key, ctx, 120), getCatalogue(key, ctx)]);
+        // Official lineups come from PitchAPI only. Never expose predicted data
+        // (confirmed:false), and never fill incomplete starting XIs by guessing.
+        const [body] = await Promise.all([upstream(`/matches/${id}/lineups`, key, ctx, 120)]);
         const data = unwrap(body) || {};
+        const officialSide = (side, team) => {
+          if (side?.confirmed !== true) return null;
+          const starters = Array.isArray(side.starters) ? side.starters : [];
+          if (starters.length !== 11) return null;
+          return lineupSide(side, team);
+        };
+        const homeTeam = officialSide(data.home, data.home_team);
+        const awayTeam = officialSide(data.away, data.away_team);
+        const homeStatus = homeTeam ? 'official' : (data.home?.confirmed === true ? 'incomplete' : 'not_announced');
+        const awayStatus = awayTeam ? 'official' : (data.away?.confirmed === true ? 'incomplete' : 'not_announced');
         return json({ data: {
-          homeTeam: lineupSide(data.home, data.home_team), awayTeam: lineupSide(data.away, data.away_team),
-          homeConfirmed: !!data.home?.confirmed, awayConfirmed: !!data.away?.confirmed,
-          homeTeamRef: teamRef(data.home_team), awayTeamRef: teamRef(data.away_team), provider: 'PitchAPI'
+          homeTeam, awayTeam, homeStatus, awayStatus,
+          homeConfirmed: !!homeTeam, awayConfirmed: !!awayTeam,
+          homeTeamRef: teamRef(data.home_team), awayTeamRef: teamRef(data.away_team),
+          provider: 'PitchAPI'
         } });
       }
       if ((match = url.pathname.match(/^\/api\/matches\/(m_[A-Za-z0-9]{6})\/players\/(p_[A-Za-z0-9]{6})$/))) {
