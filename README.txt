@@ -36,3 +36,12 @@ Suggested checks after deploy:
 - /api/countries
 - /api/matches?date=2026-12-18&timezone=Africa/Cairo&limit=100
 - /api/players?name=Cristiano%20Ronaldo&limit=10
+
+
+إصلاحات PLAYR النهائية (BigBallsData):
+- جدول اليوم يقرأ من /v1/stored/matches مع pagination حقيقي (limit/offset) بدل طلبات كل بطولة المتعددة التي كانت تخفي أخطاء بعض البطولات.
+- ربط كود البطولة واسمها الصحيح في نتائج المباريات حتى تعمل الفلاتر.
+- ملف اللاعب يجمع extended profile + player field route، وإحصائيات club-form، والانتقالات والبطولات.
+- واجهة اللاعب تعرض كل حقول إحصائيات المواسم المتاحة من المصدر.
+- ملاحظة واضحة: BigBallsData يحجب صور اللاعبين على الخطة المجانية؛ headshot_url يكون null حتى Solo أو أعلى.
+- لم يتم تضمين أي API key في الملفات؛ احتفظ بـ BIGBALLSDATA_API_KEY في Cloudflare Secrets.

@@ -1,14 +1,12 @@
-PLAYR - BigBallsData integration repair
+PLAYR BigBallsData - إصلاحات شاملة
 
-Fixes in this package:
-1) Football match schedule now queries each canonical league key from GET /v1/leagues?sport=football and combines/deduplicates results. The provider's cross-league stored feed is not used as the only schedule source.
-2) Match queries are date-filtered, use tz for Africa/Cairo, and no longer use ignored cross-league offset pagination.
-3) League filters use canonical league keys, while match display names remain human-readable.
-4) Player season statistics now use the documented football club-form endpoint and normalize its actual fields: team, appearances, goals, assists, minutes, cards, shots_on, passes_key.
-5) Frontend player profile and comparison parsing now correctly unwrap data arrays and recognize the documented club-form fields.
+1) المباريات: الاعتماد على GET /v1/stored/matches?sport=football&date=...&tz=Africa/Cairo&limit=200&offset=... مع متابعة pagination.total. هذا يجمع كل المباريات المخزنة لليوم عبر البطولات، وليس قائمة أولية صغيرة.
+2) إذا اختيرت بطولة بعينها، يستخدم /v1/matches?sport=football&league=<league-code>.
+3) أسماء البطولات وأكوادها موحدة كي تعمل قوائم التصفية.
+4) اللاعبون: البحث يستخدم /v1/players?sport=football&name=...، والملف يقرأ /v1/players/{id}/profile مع /v1/players/{id}?sport=football.
+5) الإحصائيات الموسمية من /v1/players/{id}/club-form، والانتقالات والبطولات من مساراتها.
+6) واجهة اللاعب تعرض كل الإحصائيات التي يعيدها المصدر. إذا لا توجد سجلات مرتبطة باللاعب فسيظهر ذلك بدل أرقام مصطنعة.
+7) صور اللاعبين: توثيق BigBallsData يذكر أن headshot_url فارغ على الخطة الأقل من Solo؛ لذلك لا يمكن للكود توليد صور غير موجودة في المصدر.
+8) API key يظل في Cloudflare Worker Secret باسم BIGBALLSDATA_API_KEY ولا يُرفع إلى GitHub.
 
-Cloudflare Worker secret remains BIGBALLSDATA_API_KEY. Do not put the key in GitHub or frontend files.
-
-Provider coverage note: football player club-form data is only available for players/seasons that BigBallsData has linked/ingested. Missing source rows remain unavailable; this package does not fabricate statistics.
-
-After replacing repository files and committing to main, Cloudflare should deploy automatically. Verify /api/health, then /api/matches?date=YYYY-MM-DD&timezone=Africa/Cairo&limit=200 and a known player's profile.
+النشر: استبدل ملفات المشروع في GitHub على main وانتظر Cloudflare Workers Builds.
