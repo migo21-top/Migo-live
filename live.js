@@ -82,57 +82,54 @@
     const originalRows = sourceRows.map(r => Array.isArray(r) ? r : [r]).filter(r => r.length);
     const players = originalRows.flat().filter(Boolean);
     if (!players.length) return `<div class="lineup-box"><h4>${esc(teamName(teamObj))}</h4><p class="muted">التشكيلة غير متاحة لهذه المباراة حتى الآن.</p></div>`;
-    const positionText = p => {
-      const raw = p?.position ?? p?.position_name ?? p?.positionName ?? p?.role ?? p?.type ?? p?.position?.name ?? '';
-      if (typeof raw === 'object') return String(raw?.name || raw?.label || raw?.short_name || '');
-      return String(raw).toLowerCase();
+    // PitchAPI position_id on starters is a formation-slot number, NOT a role.
+    // Use normalized pitch_y coordinates to preserve actual defensive/midfield/attack spacing.
+    const coordinateRows = () => {
+      const withCoords = players.filter(p => Number.isFinite(Number(p.pitch_y)) && Number(p.pitch_y) >= 0 && Number(p.pitch_y) <= 1);
+      if (withCoords.length < Math.max(6, Math.floor(players.length * 0.65))) return null;
+      const sorted = [...withCoords].sort((a,b) => Number(a.pitch_y) - Number(b.pitch_y));
+      const clusters = [];
+      for (const player of sorted) {
+        const y = Number(player.pitch_y);
+        let row = clusters.find(r => Math.abs(r.center - y) <= 0.075);
+        if (!row) { row = { center: y, players: [] }; clusters.push(row); }
+        row.players.push(player);
+        row.center = row.players.reduce((n,x) => n + Number(x.pitch_y), 0) / row.players.length;
+      }
+      if (clusters.length < 3) return null;
+      // Lowest pitch_y is the goalkeeper end (e.g. forwards are around 0.89).
+      clusters.sort((a,b) => a.center - b.center);
+      let keeper = clusters.shift();
+      if (keeper.players.length > 2) {
+        const single = clusters.findIndex(r => r.players.length === 1);
+        if (single >= 0) keeper = clusters.splice(single,1)[0];
+      }
+      const outfield = clusters.sort((a,b) => b.center - a.center).map(r => r.players);
+      return { keeper: keeper.players, outfield };
     };
-    const groupOf = p => {
-      const raw = positionText(p);
-      const id = Number(p?.position_id ?? p?.positionId ?? (typeof p?.position === 'number' ? p.position : NaN));
-      if (/goal.?keeper|keeper|\bgk\b|حارس/.test(raw) || id === 1) return 'gk';
-      if (/defen|back|centre.?back|center.?back|full.?back|\b(cb|lb|rb|lwb|rwb)\b|دفاع|ظهير|قلب/.test(raw) || id === 2) return 'def';
-      if (/midfield|\b(dm|cm|am|lm|rm)\b|وسط|ارتكاز/.test(raw) || id === 3) return 'mid';
-      if (/forward|striker|attacker|winger|\b(st|cf|lw|rw)\b|هجوم|مهاجم/.test(raw) || id === 4) return 'att';
-      return '';
-    };
-    const groups = { gk: [], def: [], mid: [], att: [], unknown: [] };
-    players.forEach(p => groups[groupOf(p) || 'unknown'].push(p));
-    // Fallback to the provider's pitch-coordinate rows when position IDs are absent
-    // or use a provider-specific numbering scheme. Keep every player in exactly one row.
-    if (groups.unknown.length) {
-      const fallbackRows = originalRows.map(row => row.filter(p => !groupOf(p))).filter(row => row.length);
-      const coord = p => Number(p?.pitch_y);
-      const hasCoords = fallbackRows.some(row => row.some(p => Number.isFinite(coord(p))));
-      if (hasCoords) {
-        const sortedRows = [...fallbackRows].sort((a, b) => {
-          const avg = row => row.reduce((n, p) => n + (Number.isFinite(coord(p)) ? coord(p) : 50), 0) / row.length;
-          return avg(a) - avg(b);
-        });
-        // Goalkeeper is normally the single-player row at one end of the pitch.
-        let keeperIndex = sortedRows.findIndex(row => row.length === 1);
-        if (keeperIndex < 0) keeperIndex = sortedRows.length - 1;
-        const keeperRow = sortedRows.splice(keeperIndex, 1)[0] || [];
-        if (!groups.gk.length) groups.gk.push(...keeperRow);
-        const keeperWasAtLowY = keeperIndex === 0;
-        const outfieldRows = keeperWasAtLowY ? sortedRows : sortedRows.reverse();
-        const targets = [groups.def, groups.mid, groups.att];
-        outfieldRows.forEach((row, i) => targets[Math.min(2, Math.floor(i * 3 / Math.max(outfieldRows.length, 1)))].push(...row));
+    const coords = coordinateRows();
+    let orderedRows;
+    if (coords) {
+      const outfield = coords.outfield;
+      orderedRows = outfield.map((row, i) => ({ role: i === 0 ? 'attack' : i === outfield.length - 1 ? 'defence' : 'midfield', players: row.sort((a,b) => Number(a.pitch_x ?? 0.5) - Number(b.pitch_x ?? 0.5)) }));
+      orderedRows.push({ role: 'goalkeeper', players: coords.keeper });
+    } else {
+      // Last-resort layout from the formation string: one keeper plus the declared outfield lines.
+      const counts = String(teamObj.formation || '').split('-').map(Number).filter(n => Number.isInteger(n) && n > 0);
+      if (counts.length && counts.reduce((a,b)=>a+b,0) === players.length - 1) {
+        let cursor = 0;
+        const outfield = counts.map(n => { const row = players.slice(cursor, cursor+n); cursor += n; return row; }).reverse();
+        orderedRows = outfield.map((row,i)=>({ role:i===0?'attack':i===outfield.length-1?'defence':'midfield',players:row }));
+        orderedRows.push({ role:'goalkeeper', players: players.slice(cursor,cursor+1) });
       } else {
-        // No positions or coordinates: preserve provider rows, assigning the smallest edge row as keeper.
-        const fallback = [...fallbackRows];
-        let keeperIndex = fallback.findIndex(row => row.length === 1);
-        if (keeperIndex < 0) keeperIndex = fallback.length - 1;
-        if (!groups.gk.length && keeperIndex >= 0) groups.gk.push(...fallback.splice(keeperIndex, 1)[0]);
-        const targets = [groups.def, groups.mid, groups.att];
-        fallback.forEach((row, i) => targets[Math.min(2, Math.floor(i * 3 / Math.max(fallback.length, 1)))].push(...row));
+        // Keep every player visible and never mislabel formation-slot IDs as midfield roles.
+        const rows = originalRows.map(r=>r.filter(Boolean)).filter(r=>r.length);
+        orderedRows = rows.slice().reverse().map((row,i)=>({role:i===0?'attack':i===rows.length-1?'defence':'midfield',players:row}));
       }
     }
-    // Display order is top-to-bottom: attack, midfield, defence, goalkeeper.
-    const orderedRows = [groups.att, groups.mid, groups.def, groups.gk].filter(row => row.length);
     const confirmation = teamObj.confirmed ? 'تشكيل مؤكد' : `تشكيل متوقع${teamObj.lineupType ? ` · ${esc(teamObj.lineupType)}` : ''}`;
     const playerCard = p => `<a class="pitch-player" title="${esc(p.name)}" href="player.html?id=${encodeURIComponent(p.id || '')}&matchId=${encodeURIComponent(matchId)}"><span class="shirt-number">${esc(p.number ?? '—')}</span><span class="pitch-player-name">${esc(p.name || 'لاعب')}</span>${p.is_captain ? '<small class="captain-tag">C</small>' : ''}</a>`;
-    return `<div class="lineup-box"><div class="pitch-heading"><b>${esc(teamName(teamObj))}</b><span>${esc(teamObj.formation || 'التشكيل الأساسي')} · ${confirmation}</span></div><div class="football-pitch"><div class="pitch-half"></div><div class="pitch-circle"></div>${orderedRows.map((row, i) => `<div class="pitch-row pitch-row-${['attack','midfield','defence','goalkeeper'][i]}">${row.map(playerCard).join('')}</div>`).join('')}</div><div class="bench-list"><b>البدلاء</b>${(teamObj.substitutes || []).length ? (teamObj.substitutes || []).map(p => `<span><a href="player.html?id=${encodeURIComponent(p.id || '')}&matchId=${encodeURIComponent(matchId)}">${esc(p.number ?? '—')} · ${esc(p.name)}</a></span>`).join('') : 'غير متاح'}</div></div>`;
+    return `<div class="lineup-box"><div class="pitch-heading"><b>${esc(teamName(teamObj))}</b><span>${esc(teamObj.formation || 'التشكيل الأساسي')} · ${confirmation}</span></div><div class="football-pitch"><div class="pitch-half"></div><div class="pitch-circle"></div>${orderedRows.map(row => `<div class="pitch-row pitch-row-${row.role}">${row.players.map(playerCard).join('')}</div>`).join('')}</div><div class="bench-list"><b>البدلاء</b>${(teamObj.substitutes || []).length ? (teamObj.substitutes || []).map(p => `<span><a href="player.html?id=${encodeURIComponent(p.id || '')}&matchId=${encodeURIComponent(matchId)}">${esc(p.number ?? '—')} · ${esc(p.name)}</a></span>`).join('') : 'غير متاح'}</div></div>`;
   }
   function detailFacts(item, fallback) {
     const facts = [['موعد المباراة', item.date ? new Intl.DateTimeFormat('ar-EG', { dateStyle: 'full', timeStyle: 'short', timeZone: 'Africa/Cairo' }).format(new Date(item.date)) : null], ['الملعب', item.venue?.name || item.stadium], ['الحكم', typeof item.referee === 'string' ? item.referee : item.referee?.name], ['الجولة', item.round || item.round_name], ['الموسم', item.season]];

@@ -390,3 +390,14 @@ main{min-height:calc(100vh - 150px)}
 .pitch-row-attack,.pitch-row-midfield,.pitch-row-defence{display:flex;justify-content:space-evenly;align-items:center;width:100%;}
 .pitch-row-attack .pitch-player,.pitch-row-midfield .pitch-player,.pitch-row-defence .pitch-player{flex:0 1 90px;}
 @media(max-width:700px){.pitch-row-goalkeeper{min-height:60px;flex-basis:60px!important}.pitch-row-attack .pitch-player,.pitch-row-midfield .pitch-player,.pitch-row-defence .pitch-player{flex-basis:64px}}
+
+
+/* Coordinate-based tactical formation: real line spacing, goalkeeper at the bottom. */
+.football-pitch{display:flex;flex-direction:column;justify-content:space-between;align-items:stretch;gap:0;min-height:540px;padding:28px 12px 18px}
+.pitch-row{display:flex;justify-content:space-evenly;align-items:center;width:100%;min-height:72px;flex:1;gap:4px}
+.pitch-row-attack{margin-top:0;}
+.pitch-row-midfield{margin-block:8px;}
+.pitch-row-defence{margin-bottom:8px;}
+.pitch-row-goalkeeper{flex:0 0 76px;min-height:76px;justify-content:center;align-items:center;}
+.pitch-row .pitch-player{flex:0 1 82px;max-width:82px;}
+@media(max-width:700px){.football-pitch{min-height:500px;padding:22px 5px 14px}.pitch-row{min-height:66px;gap:1px}.pitch-row-goalkeeper{flex-basis:68px;min-height:68px}.pitch-row .pitch-player{flex-basis:64px;max-width:64px}}

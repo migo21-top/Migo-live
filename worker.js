@@ -120,7 +120,7 @@ function lineupSide(side, team) {
     .sort((a, b) => (Number.isFinite(a.pitch_y) ? a.pitch_y : 50) - (Number.isFinite(b.pitch_y) ? b.pitch_y : 50));
   const clustered = [];
   for (const player of ordered) {
-    let row = clustered.find(r => Math.abs(r.anchor - (Number.isFinite(player.pitch_y) ? player.pitch_y : 50)) <= 7);
+    let row = clustered.find(r => Math.abs(r.anchor - (Number.isFinite(player.pitch_y) ? player.pitch_y : 50)) <= 0.075);
     if (!row) { row = { anchor: Number.isFinite(player.pitch_y) ? player.pitch_y : 50, players: [] }; clustered.push(row); }
     row.players.push(player);
   }
@@ -205,6 +205,35 @@ export default {
     if (!key) return json({ error: 'مفتاح PitchAPI غير مضبوط. أضف Secret باسم PITCHAPI_KEY في Cloudflare.' }, 503);
 
     try {
+      if (url.pathname === '/api/teams') {
+        const query = String(url.searchParams.get('search') || '').trim().toLocaleLowerCase();
+        if (query.length < 2) return json({ data: [], meta: { note: 'اكتب حرفين على الأقل.' } });
+        const catalogue = supportedLeagues(await getCatalogue(key, ctx));
+        // PitchAPI has no global team-name search endpoint. Build a reusable directory
+        // from each competition's current-season match list (cached per league for 6h).
+        const settled = await Promise.allSettled(catalogue.map(async league => {
+          const seasonRaw = Array.isArray(league.seasons) ? league.seasons[0] : league.seasons;
+          const season = typeof seasonRaw === 'string' ? seasonRaw : (seasonRaw?.name || seasonRaw?.season || seasonRaw?.label || '');
+          if (!season) return [];
+          const body = await upstream(`/leagues/${league.id}/matches?season=${encodeURIComponent(season)}&status=all`, key, ctx, 21600);
+          return arr(unwrap(body)).map(m => ({ match: m, league }));
+        }));
+        const teams = new Map();
+        for (const result of settled) {
+          if (result.status !== 'fulfilled') continue;
+          for (const { match: m, league } of result.value) {
+            for (const [side, t] of [['home', m.home_team], ['away', m.away_team]]) {
+              if (!t?.id || !String(t.name || '').toLocaleLowerCase().includes(query)) continue;
+              const old = teams.get(t.id);
+              const item = { id: t.id, name: t.name, image_url: t.image_url || null, league: league.label, country: league.country_name, matchId: m.id, side, time: m.time_utc || '' };
+              if (!old || Date.parse(item.time || 0) > Date.parse(old.time || 0)) teams.set(t.id, item);
+            }
+          }
+        }
+        const data = [...teams.values()].sort((a,b) => a.name.localeCompare(b.name));
+        return json({ data, meta: { competitionsScanned: catalogue.length, note: 'دليل الفرق مستخرج من مباريات الموسم الحالي لكل البطولات المتاحة.' } });
+      }
+
       if (url.pathname === '/api/leagues' || url.pathname === '/api/countries') {
         const catalogue = await getCatalogue(key, ctx);
         const selected = supportedLeagues(catalogue);
