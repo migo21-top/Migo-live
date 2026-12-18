@@ -5,3 +5,9 @@ PLAYR PitchAPI integration
 - Match details, events, lineups, team stats, match-level player stats and ID-based player profiles are wired.
 - Removed unsupported global player search, season/career stats, transfers, trophies and demo-only AI assistant.
 - No API key is included. Live API verification requires the user's deployed secret.
+
+إضافات الإصلاح الحالية:
+- تحسين تصنيف بطولات التصفيات (qualifiers / qualification / qualifying) ضمن مجموعة مستقلة مع البطولات الدولية، مع استمرار جلب مبارياتها من فهرس PitchAPI عند توفرها.
+- تحسين توزيع لاعبي التشكيلة على خطوط الملعب عبر تجميع إحداثيات الملعب المتقاربة، وتحسين عرض التشكيلة على الهاتف.
+- قسم أداء اللاعبين يعرض الآن كل اللاعبين الموجودين في التشكيلة الأساسية والبدلاء، ويربط الإحصائيات المتاحة بكل لاعب؛ ويعرض بوضوح أن الإحصائيات غير منشورة عندما لا يرسلها PitchAPI.
+- لا يمكن إنشاء إحصائيات غير موجودة في المصدر. PitchAPI يوفّر إحصائيات المباراة الفردية عند توفرها، ولا يوفّر ملف إحصائيات مسيرة شاملة لكل لاعب.

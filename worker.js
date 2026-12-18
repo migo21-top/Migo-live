@@ -59,7 +59,7 @@ function competitionLabel(name, countryCode = '') {
 }
 function competitionGroup(name, countryCode = '') {
   const n = String(name || '').toLowerCase();
-  if (/champions league|europa league|conference league|world cup/.test(n) || ['INT','UEFA','FIFA'].includes(String(countryCode || '').toUpperCase())) return 'بطولات دولية';
+  if (/champions league|europa league|conference league|world cup|qualif|qualification|qualifying|تصفيات/.test(n) || ['INT','UEFA','FIFA','CAF'].includes(String(countryCode || '').toUpperCase())) return 'التصفيات والبطولات الدولية';
   if (/cup|copa|pokal|coupe/.test(n)) return 'الكؤوس';
   if (['EG','EGY','ZA','ZAF','CAF'].includes(String(countryCode || '').toUpperCase())) return 'أفريقيا';
   if (['SA','SAU','KSA'].includes(String(countryCode || '').toUpperCase())) return 'آسيا';
@@ -114,7 +114,17 @@ function lineupSide(side, team) {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push({ ...playerLink(p), pitch_x: p.pitch_x, pitch_y: p.pitch_y, is_captain: !!p.is_captain });
   }
-  const initialLineup = [...groups.entries()].sort((a, b) => Number(a[0]) - Number(b[0])).map(([, players]) => players.sort((a, b) => Number(a.pitch_x) - Number(b.pitch_x)));
+  // PitchAPI coordinates can differ slightly between players on the same line.
+  // Cluster nearby y-coordinates so the UI renders tactical rows instead of one row per player.
+  const ordered = starters.map(p => ({ ...playerLink(p), pitch_x: Number(p.pitch_x), pitch_y: Number(p.pitch_y), is_captain: !!p.is_captain }))
+    .sort((a, b) => (Number.isFinite(a.pitch_y) ? a.pitch_y : 50) - (Number.isFinite(b.pitch_y) ? b.pitch_y : 50));
+  const clustered = [];
+  for (const player of ordered) {
+    let row = clustered.find(r => Math.abs(r.anchor - (Number.isFinite(player.pitch_y) ? player.pitch_y : 50)) <= 7);
+    if (!row) { row = { anchor: Number.isFinite(player.pitch_y) ? player.pitch_y : 50, players: [] }; clustered.push(row); }
+    row.players.push(player);
+  }
+  const initialLineup = clustered.sort((a, b) => a.anchor - b.anchor).map(r => r.players.sort((a, b) => (Number.isFinite(a.pitch_x) ? a.pitch_x : 50) - (Number.isFinite(b.pitch_x) ? b.pitch_x : 50)));
   return {
     id: team?.id || null, name: team?.name || 'الفريق', logo: team?.image_url || null,
     formation: side.formation || '', confirmed: !!side.confirmed, lineupType: side.lineup_type || null,
