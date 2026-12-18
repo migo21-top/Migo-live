@@ -1,0 +1,6 @@
+When replacing the old repository with this package, remove these obsolete files if they still exist in GitHub:
+- ai.html (demo-only AI page; no AI model is connected through PitchAPI)
+- app.js (demo-only assistant logic)
+- players.js (global player search/comparison depended on endpoints PitchAPI does not provide)
+
+Do not delete .dev.vars from your local machine unless you intend to remove your local development secret. It is not included in this package.

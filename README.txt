@@ -1,6 +1,1 @@
-PLAYR — BigBallsData integration build (Full Project Merged)
-
-Cloudflare setup:
-1. Add Secret BIGBALLSDATA_API_KEY in Cloudflare Workers Secrets.
-2. Deploy via: npx wrangler deploy
-3. Check /api/health.
+PLAYR PitchAPI build. See README_PITCHAPI.txt for setup, supported features, and known API limitations.

@@ -1,590 +1,239 @@
-const API = 'https://api.bigballsdata.com';
-const CACHE = caches.default;
-const TRANSFER_INCOMPLETE_MSG = 'سجل الانتقالات المتاح من مصدر البيانات غير مكتمل.';
+const API_BASE = 'https://api.pitchapi.dev/v1';
+const TZ = 'Africa/Cairo';
+const TARGETS = [
+  { key: 'england', country: ['GB', 'GBR', 'ENG', 'UK'], match: n => /premier league/i.test(n), label: 'الدوري الإنجليزي الممتاز', countryName: 'إنجلترا' },
+  { key: 'spain', country: ['ES', 'ESP'], match: n => /la\s?liga/i.test(n), label: 'الدوري الإسباني', countryName: 'إسبانيا' },
+  { key: 'germany', country: ['DE', 'DEU', 'GER'], match: n => /bundesliga/i.test(n), label: 'الدوري الألماني', countryName: 'ألمانيا' },
+  { key: 'italy', country: ['IT', 'ITA'], match: n => /serie a/i.test(n), label: 'الدوري الإيطالي', countryName: 'إيطاليا' },
+  { key: 'france', country: ['FR', 'FRA'], match: n => /ligue 1/i.test(n), label: 'الدوري الفرنسي', countryName: 'فرنسا' },
+  { key: 'saudi', country: ['SA', 'SAU', 'KSA'], match: n => /saudi pro league/i.test(n), label: 'الدوري السعودي للمحترفين', countryName: 'السعودية' },
+  { key: 'egypt', country: ['EG', 'EGY'], match: n => /^premier league$/i.test(n), label: 'الدوري المصري الممتاز', countryName: 'مصر' }
+];
+const json = (data, status = 200, extra = {}) => new Response(JSON.stringify(data), {
+  status,
+  headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'access-control-allow-origin': '*', ...extra }
+});
+const unwrap = body => body && Object.prototype.hasOwnProperty.call(body, 'data') ? body.data : body;
+const arr = value => Array.isArray(value) ? value : Array.isArray(value?.matches) ? value.matches : Array.isArray(value?.leagues) ? value.leagues : Array.isArray(value?.events) ? value.events : Array.isArray(value?.players) ? value.players : [];
+const isId = (value, prefix) => new RegExp(`^${prefix}_[A-Za-z0-9]{6}$`).test(String(value || ''));
+const dateOnly = value => /^\d{4}-\d{2}-\d{2}$/.test(String(value || ''));
+const asText = value => value == null ? '' : String(value);
 
-function json(data, status = 200, cache = 'no-store', extra = {}) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: {
-      'content-type': 'application/json; charset=utf-8',
-      'cache-control': cache,
-      'access-control-allow-origin': '*',
-      ...extra
-    }
-  });
+function localDate(iso, timezone = TZ) {
+  if (!iso) return '';
+  try { return new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso)); }
+  catch { return String(iso).slice(0, 10); }
 }
-
-function isUuid(id) {
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(id || ''));
+function shiftDate(date, days) {
+  const d = new Date(`${date}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
 }
-
-function arr(x) {
-  if (Array.isArray(x)) return x;
-  if (!x || typeof x !== 'object') return [];
-  for (const k of ['data', 'results', 'matches', 'leagues', 'transfers', 'items', 'rows']) {
-    if (Array.isArray(x[k])) return x[k];
-  }
-  return [];
+function teamRef(team) {
+  team = team || {};
+  return { id: team.id || null, name: team.name || 'غير معروف', logo: team.image_url || team.logo || null, image_url: team.image_url || null };
 }
-
-function cairoDateStr(d = new Date()) {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Africa/Cairo',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit'
-  }).format(d);
-}
-
-async function upstream(path, key, ttl = 60) {
-  const url = `${API}${path}`;
-  const req = new Request(url, { method: 'GET' });
-  if (ttl) {
-    const hit = await CACHE.match(req);
-    if (hit) return hit;
-  }
-  const res = await fetch(url, { headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' } });
-  const body = await res.text();
-  try {
-    JSON.parse(body);
-  } catch {
-    return json({ error: 'استجابة غير صالحة من BigBallsData', detail: body.slice(0, 300) }, 502);
-  }
-  const out = new Response(body, {
-    status: res.status,
-    headers: {
-      'content-type': 'application/json; charset=utf-8',
-      'cache-control': res.ok && ttl ? `public, max-age=${ttl}` : 'no-store',
-      'x-playr-provider': 'BigBallsData'
-    }
-  });
-  if (res.ok && ttl) await CACHE.put(req, out.clone());
-  return out;
-}
-
-async function readJson(response) {
-  const text = await response.text();
-  try {
-    return { data: JSON.parse(text), status: response.status, headers: response.headers };
-  } catch {
-    return { data: { error: 'Invalid upstream JSON' }, status: 502, headers: response.headers };
-  }
-}
-
-function normalizeMatchStatus(rawStatus) {
-  const desc = typeof rawStatus === 'string'
-    ? rawStatus
-    : (rawStatus?.description || rawStatus?.name || rawStatus?.short || '');
-  const s = String(desc).trim().toLowerCase();
-  let code = 'UNKNOWN';
-  let ar = desc || 'غير متاح';
-  if (/not started|scheduled|upcoming|\bns\b/.test(s)) { code = 'NS'; ar = 'لم تبدأ'; }
-  else if (/half time|\bht\b|break/.test(s)) { code = 'HT'; ar = 'بين الشوطين'; }
-  else if (/live|in play|in progress|1st half|2nd half|first half|second half|extra time|penalt/.test(s)) { code = 'LIVE'; ar = 'مباشرة'; }
-  else if (/finished|full time|ended|\bft\b|after pen|aet|awarded/.test(s)) { code = 'FT'; ar = 'انتهت'; }
-  else if (/postponed|\bpst\b/.test(s)) { code = 'PST'; ar = 'مؤجلة'; }
-  else if (/cancel|\bcanc\b|abandoned/.test(s)) { code = 'CANC'; ar = 'ملغاة'; }
-  return { code, description: desc, ar };
-}
-
-function toFiniteNumber(v) {
-  if (typeof v === 'number' && Number.isFinite(v)) return v;
-  if (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v))) return Number(v);
-  return null;
-}
-
-function bbsMatch(m, leagueInfo = {}) {
-  const statusObj = normalizeMatchStatus(m.status ?? m.state);
-  const rawScore = (m.score && typeof m.score === 'object') ? m.score : null;
-  const homeScore = rawScore ? toFiniteNumber(rawScore.home ?? rawScore.home_score ?? rawScore.homeTeam) : null;
-  const awayScore = rawScore ? toFiniteNumber(rawScore.away ?? rawScore.away_score ?? rawScore.awayTeam) : null;
-  const score = (homeScore !== null || awayScore !== null)
-    ? `${homeScore ?? 'غير متاح'} - ${awayScore ?? 'غير متاح'}`
-    : null;
-  const leagueName = leagueInfo.name || (typeof m.league === 'string' ? m.league : m.league?.name) || m.competition?.name || 'بطولة غير محددة';
-  const leagueId = leagueInfo.id || (typeof m.league === 'object' ? m.league?.id : null) || m.league_id || m.competition?.id || leagueName;
-  const home = m.home || m.homeTeam || {};
-  const away = m.away || m.awayTeam || {};
+function leagueRef(league, catalogue = []) {
+  league = league || {};
+  const catalog = catalogue.find(x => x.id === league.id) || {};
+  const countryCode = String(catalog.country_code || league.country_code || '').toUpperCase();
+  const target = TARGETS.find(x => x.country.includes(countryCode) && x.match(catalog.name || league.name || ''));
   return {
-    ...m,
-    id: m.id ?? m.match_id ?? m.matchId ?? null,
-    date: m.kickoff_utc || m.date || m.startDate || null,
-    status: { code: statusObj.code, description: statusObj.description, ar: statusObj.ar },
-    state: { description: statusObj.description, code: statusObj.code, ar: statusObj.ar, score: { current: score ?? '—', home: homeScore, away: awayScore } },
-    homeTeam: {
-      id: home.id || m.home_team_id || null,
-      name: (typeof home === 'string' ? home : home.name) || m.home_team_name || null,
-      logo: home.logo_url || home.logo || null
-    },
-    awayTeam: {
-      id: away.id || m.away_team_id || null,
-      name: (typeof away === 'string' ? away : away.name) || m.away_team_name || null,
-      logo: away.logo_url || away.logo || null
-    },
-    league: { id: leagueId, name: leagueName },
-    country: {
-      name: m.country_name || (typeof m.country === 'string' ? m.country : m.country?.name) || leagueInfo.countryName || '',
-      code: m.country_code || m.country?.code || leagueInfo.countryCode || ''
-    },
-    score: { current: score ?? '—', home: homeScore, away: awayScore },
-    source: 'BigBallsData'
+    id: league.id || catalog.id || null,
+    name: target?.label || league.name || catalog.name || 'بطولة غير محددة',
+    image_url: league.image_url || catalog.image_url || null,
+    country: target?.countryName || catalog.country_code || '', country_code: catalog.country_code || league.country_code || ''
   };
 }
-
-function playerCard(p) {
-  const name = p.name || p.full_name || p.display_name || p.fullName || 'لاعب';
+function statusInfo(raw) {
+  const s = String(raw || '').toLowerCase();
+  if (/not.?started|scheduled|upcoming/.test(s)) return { category: 'upcoming', description: 'لم تبدأ' };
+  if (/finished|full.?time|after.?penalt|awarded|ended|ft/.test(s)) return { category: 'finished', description: 'انتهت' };
+  if (/live|in.?play|in.?progress|first.?half|second.?half|half.?time|extra.?time|penalt|1h|2h|ht/.test(s)) return { category: 'live', description: 'جارية' };
+  if (/postpon/.test(s)) return { category: 'finished', description: 'مؤجلة' };
+  if (/cancel|abandon/.test(s)) return { category: 'finished', description: 'ملغاة' };
+  return { category: 'upcoming', description: 'لم تبدأ' };
+}
+function matchShape(m, catalogue = []) {
+  const home = teamRef(m.home_team), away = teamRef(m.away_team), league = leagueRef(m.league, catalogue);
+  const st = statusInfo(m.status);
+  const score = m.score_home == null || m.score_away == null ? '—' : `${m.score_home} - ${m.score_away}`;
   return {
-    ...p,
-    id: p.id,
-    name,
-    fullName: p.full_name || p.fullName || p.display_name || name,
-    logo: p.headshot_url || p.photo_url || p.logo_url || null,
-    position: p.position || p.primary_position || null,
-    club: p.team_name || p.team?.name || p.current_team?.name || p.club || null,
-    nationality: p.nationality || p.citizenship || null,
-    number: p.jersey_number ?? p.shirt_number ?? null
+    id: m.id, matchId: m.id, date: m.time_utc || null, startDate: m.time_utc || null,
+    status: { short: m.status || '', description: st.description },
+    state: { description: st.description, category: st.category, score: { current: score } },
+    homeTeam: home, awayTeam: away, league: { id: league.id, name: league.name, image_url: league.image_url },
+    country: { name: league.country, code: m.league?.country_code || catalogue.find(x => x.id === m.league?.id)?.country_code || '' },
+    score: { current: score }, rawStatus: m.status || null, venue: m.venue || null
   };
 }
-
-function profileNormalize(profileRaw, detailRaw) {
-  const pRoot = profileRaw?.data ?? profileRaw ?? {};
-  const dRoot = detailRaw?.data ?? detailRaw ?? {};
-  const fromField = dRoot.players?.value?.[0] || dRoot.player?.value?.[0] || {};
-  const fromProfile = pRoot.player || pRoot.profile || pRoot;
-  const p = { ...fromField, ...fromProfile };
-  const name = p.name || p.full_name || p.fullName || p.display_name || fromField.name || fromField.full_name || fromField.display_name;
-  const team = p.team || p.current_team || p.club || (p.team_name ? { name: p.team_name } : null);
-  const pos = p.position || p.primary_position || null;
-  const logo = p.headshot_url || p.photo_url || p.logo_url || null;
-  return {
-    ...p,
-    id: p.id || fromField.id,
-    name,
-    fullName: name,
-    logo,
-    profile: {
-      ...p,
-      birthDate: p.birth_date || p.date_of_birth || p.birthDate,
-      birthPlace: p.birth_place || p.place_of_birth || p.birthPlace,
-      nationality: p.nationality || p.citizenship,
-      position: pos,
-      club: team,
-      height: p.height_cm ? `${p.height_cm} cm` : p.height,
-      weight: p.weight_kg ? `${p.weight_kg} kg` : p.weight,
-      foot: p.preferred_foot || p.foot
-    }
-  };
+function playerLink(p) {
+  return { id: p?.id || p?.player_id || null, name: p?.name || 'لاعب', image_url: p?.image_url || null, number: p?.shirt_number ?? null, position_id: p?.position_id ?? null };
 }
-
-function statsNormalize(raw) {
-  const d = raw?.data ?? raw ?? {};
-  const list = Array.isArray(d) ? d
-    : Array.isArray(d.rows) ? d.rows
-    : Array.isArray(d.data) ? d.data
-    : Array.isArray(d.perCompetition) ? d.perCompetition
-    : Array.isArray(d.perClub) ? d.perClub : [];
-  return {
-    perCompetition: list.map(x => ({
-      ...x,
-      club: x.club || x.team || x.club_name || '',
-      league: x.league || x.competition || '',
-      season: x.season ?? null,
-      goals: x.goals ?? null,
-      assists: x.assists ?? null,
-      gamesPlayed: x.appearances ?? x.games_played ?? x.matches ?? null,
-      minutesPlayed: x.minutes ?? x.minutes_played ?? null,
-      yellowCards: x.yellow_cards ?? x.yellowCards ?? null,
-      redCards: x.red_cards ?? x.redCards ?? null,
-      shotsOnTarget: x.shots_on ?? x.shots_on_target ?? null,
-      keyPasses: x.passes_key ?? x.key_passes ?? null,
-      rating: x.rating ?? null
-    })),
-    available: list.length > 0
-  };
-}
-
-function lineupNormalize(raw) {
-  const d = raw?.data ?? raw ?? {};
-  const make = (side, label) => {
-    const players = Array.isArray(d[side]) ? d[side] : [];
-    const starters = players.filter(p => p.starter !== false);
-    const bench = players.filter(p => p.starter === false);
-    const groups = new Map();
-    for (const p of starters) {
-      const pos = p.position || 'لاعب';
-      if (!groups.has(pos)) groups.set(pos, []);
-      groups.get(pos).push({ name: p.name, number: p.jersey_number, position: pos, playerId: p.player_id });
-    }
-    return {
-      name: label,
-      formation: d[`${side}_formation`] || '',
-      initialLineup: [...groups.values()],
-      substitutes: bench.map(p => ({ name: p.name, number: p.jersey_number, position: p.position, playerId: p.player_id }))
-    };
-  };
-  return {
-    homeTeam: make('home', 'صاحب الأرض'),
-    awayTeam: make('away', 'الفريق الضيف'),
-    available: raw?.meta?.available !== false,
-    coverage_note: raw?.meta?.coverage_note
-  };
-}
-
-function normalizeTransfers(rawList, defaultSource, fetchedAt) {
-  const seen = new Set();
-  const out = [];
-  for (const t of rawList) {
-    if (!t || typeof t !== 'object') continue;
-    const fromClub = (typeof t.from_club === 'object' ? t.from_club?.name : t.from_club)
-      || (typeof t.from_team === 'object' ? t.from_team?.name : t.from_team)
-      || t.from || null;
-    const toClub = (typeof t.to_club === 'object' ? t.to_club?.name : t.to_club)
-      || (typeof t.to_team === 'object' ? t.to_team?.name : t.to_team)
-      || t.to || null;
-    const date = t.date || t.transfer_date || null;
-    const type = t.type || t.transfer_type || null;
-    const fee = t.fee ?? t.amount ?? t.transfer_fee ?? null;
-    const key = `${date ?? ''}|${String(fromClub ?? '').toLowerCase()}|${String(toClub ?? '').toLowerCase()}|${String(type ?? '').toLowerCase()}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push({
-      from_club: fromClub,
-      to_club: toClub,
-      date,
-      type,
-      fee,
-      source: t.source || defaultSource,
-      last_updated: t.updated_at || t.last_updated || fetchedAt
-    });
+function lineupSide(side, team) {
+  if (!side) return null;
+  const starters = Array.isArray(side.starters) ? side.starters : [];
+  const groups = new Map();
+  for (const p of starters) {
+    const key = Number.isFinite(Number(p.pitch_y)) ? Number(p.pitch_y).toFixed(3) : '0';
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push({ ...playerLink(p), pitch_x: p.pitch_x, pitch_y: p.pitch_y, is_captain: !!p.is_captain });
   }
-  out.sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
-  return out;
+  const initialLineup = [...groups.entries()].sort((a, b) => Number(a[0]) - Number(b[0])).map(([, players]) => players.sort((a, b) => Number(a.pitch_x) - Number(b.pitch_x)));
+  return {
+    id: team?.id || null, name: team?.name || 'الفريق', logo: team?.image_url || null,
+    formation: side.formation || '', confirmed: !!side.confirmed, lineupType: side.lineup_type || null,
+    coach: side.coach?.name || null, initialLineup,
+    substitutes: (side.subs || []).map(p => ({ ...playerLink(p), position: p.position_id == null ? null : `رمز المركز ${p.position_id}` }))
+  };
+}
+function normalizeStats(data) {
+  const periods = Array.isArray(data?.periods) ? data.periods : [];
+  return { periods: periods.map(period => ({
+    period: period.period,
+    groups: (period.groups || []).map(group => ({
+      name: group.group_name,
+      items: (group.items || []).map(item => ({ key: item.key, title: item.title, home: item.home, away: item.away, format_type: item.format_type }))
+    }))
+  })) };
+}
+function errorResponse(error, status = 502) {
+  const code = error?.code || error?.error?.code || 'UPSTREAM_ERROR';
+  const message = error?.message || error?.error?.message || 'تعذر الاتصال بمصدر البيانات.';
+  return json({ error: message, code, details: error?.details || error?.error?.details || null }, status);
+}
+async function upstream(path, key, ctx, ttl = 0) {
+  const url = `${API_BASE}${path}`;
+  const cacheKey = new Request(url, { method: 'GET' });
+  if (ttl > 0 && typeof caches !== 'undefined' && caches.default) {
+    const cached = await caches.default.match(cacheKey);
+    if (cached) return cached.json();
+  }
+  const response = await fetch(url, { headers: { 'X-API-KEY': key, 'Accept': 'application/json' } });
+  let body;
+  try { body = await response.json(); }
+  catch { throw Object.assign(new Error('استجابة غير صالحة من PitchAPI.'), { status: 502 }); }
+  if (!response.ok || body?.error) {
+    const e = body?.error || {};
+    throw Object.assign(new Error(e.message || `PitchAPI HTTP ${response.status}`), { status: response.status || 502, code: e.code, details: e.details });
+  }
+  if (ttl > 0 && typeof caches !== 'undefined' && caches.default) {
+    const cachedResponse = new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json', 'cache-control': `public, max-age=${ttl}` } });
+    const put = caches.default.put(cacheKey, cachedResponse);
+    if (ctx?.waitUntil) ctx.waitUntil(put); else await put;
+  }
+  return body;
+}
+async function getCatalogue(key, ctx) {
+  const body = await upstream('/leagues', key, ctx, 86400);
+  return arr(unwrap(body));
+}
+function supportedLeagues(catalogue) {
+  return TARGETS.map(target => {
+    const found = catalogue.find(x => target.country.includes(String(x.country_code || '').toUpperCase()) && target.match(String(x.name || '')));
+    return found ? { ...found, label: target.label, country_name: target.countryName } : null;
+  }).filter(Boolean);
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
     if (request.method !== 'GET') return json({ error: 'Method not allowed' }, 405);
-    const key = env.BIGBALLSDATA_API_KEY;
     if (url.pathname === '/api/health') {
-      return json({
-        ok: !!key,
-        configured: !!key,
-        provider: 'BigBallsData',
-        freeTier: '1000 requests/day (up to 2000 with GitHub)',
-        routes: [
-          '/api/matches', '/api/leagues', '/api/countries', '/api/matches/:id',
-          '/api/events/:id', '/api/statistics/:id', '/api/lineups/:id',
-          '/api/players', '/api/players/:id', '/api/players/:id/statistics',
-          '/api/players/:id/transfers', '/api/players/:id/trophies', '/api/teams/:id'
-        ]
-      });
+      const configured = !!env.PITCHAPI_KEY;
+      return json({ ok: configured, configured, provider: 'PitchAPI', plan: 'Free', quota: '15,000 requests/day; 600/min; live snapshot 60/min', capabilities: {
+        fixtures: true, liveSnapshot: true, events: true, lineups: true, matchTeamStatistics: true,
+        perMatchPlayerStatistics: true, playerProfilesById: true, playerNameSearch: false,
+        seasonCareerStatistics: false, transfers: false, trophies: false, aiAssistant: false
+      }, supportedLeagues: TARGETS.map(x => x.key) });
     }
-    if (!key) return json({ error: 'أضف BIGBALLSDATA_API_KEY في Cloudflare Worker Secrets.' }, 503);
+    const key = env.PITCHAPI_KEY;
+    if (!key) return json({ error: 'مفتاح PitchAPI غير مضبوط. أضف Secret باسم PITCHAPI_KEY في Cloudflare.' }, 503);
 
     try {
-      let m;
+      if (url.pathname === '/api/leagues' || url.pathname === '/api/countries') {
+        const catalogue = await getCatalogue(key, ctx);
+        const selected = supportedLeagues(catalogue);
+        if (url.pathname === '/api/leagues') return json({ data: selected.map(x => ({ id: x.id, name: x.label, countryCode: x.country_code, countryName: x.country_name, image_url: x.image_url || null, season: x.seasons?.[0] || null })) });
+        return json({ data: [...new Map(selected.map(x => [x.country_code, { code: x.country_code, name: x.country_name }])).values()] });
+      }
+
       if (url.pathname === '/api/matches') {
-        const date = url.searchParams.get('date') || cairoDateStr();
-        const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit')) || 200));
-        const selectedLeague = url.searchParams.get('league');
-        const tz = url.searchParams.get('timezone') || url.searchParams.get('tz') || 'Africa/Cairo';
-        const batchIndex = Math.max(0, Number(url.searchParams.get('batch')) || 0);
-        const batchSize = Math.min(30, Math.max(1, Number(url.searchParams.get('batch_size')) || 20));
-        const verifyAll = url.searchParams.get('verify_all') === '1' || url.searchParams.get('verify_all') === 'true';
+        const selectedDate = url.searchParams.get('date') || localDate(new Date().toISOString());
+        if (!dateOnly(selectedDate)) return json({ error: 'التاريخ يجب أن يكون بصيغة YYYY-MM-DD.' }, 400);
+        const wantedLeague = url.searchParams.get('league') || '';
+        const catalogue = await getCatalogue(key, ctx);
+        const selected = supportedLeagues(catalogue);
+        if (wantedLeague && !selected.some(x => x.id === wantedLeague)) return json({ error: 'الدوري المحدد غير مدعوم في إعداد PLAYR.' }, 400);
+        // Cairo's local day can cross two UTC dates; fetch both, then filter back to Cairo's calendar day.
+        const utcDates = [shiftDate(selectedDate, -1), selectedDate];
+        const responses = await Promise.all(utcDates.map(d => upstream(`/date/${d}?status=all`, key, ctx, 45)));
+        const targetIds = new Set(selected.map(x => x.id));
+        const all = responses.flatMap(body => arr(unwrap(body)));
+        const deduped = [...new Map(all.filter(m => targetIds.has(m.league?.id) && localDate(m.time_utc) === selectedDate && (!wantedLeague || m.league?.id === wantedLeague)).map(m => [m.id, m])).values()];
+        deduped.sort((a, b) => Date.parse(a.time_utc || 0) - Date.parse(b.time_utc || 0));
+        const normalized = deduped.map(m => matchShape(m, catalogue));
+        return json({ data: normalized, pagination: { total: normalized.length }, meta: {
+          provider: 'PitchAPI', date: selectedDate, timezone: TZ, utcDatesQueried: utcDates,
+          supportedLeagues: selected.map(x => x.label), missingLeagues: TARGETS.filter(t => !selected.some(x => t.country.includes(String(x.country_code || '').toUpperCase()))).map(x => x.label),
+          note: 'تم جلب كل مباريات التاريخ من فهرس المصدر ثم تصفيتها للدوريات السبعة المطلوبة.'
+        } });
+      }
 
-        const leagueRes = await readJson(await upstream('/v1/leagues?sport=football', key, 21600));
-        const leagueList = leagueRes.status < 400 ? arr(leagueRes.data) : [];
-        const leagueByName = new Map(leagueList.map(x => [
-          String(x.name || '').toLowerCase(),
-          { id: x.id, name: x.name, countryName: x.country || x.country_name || '', countryCode: x.country_code || x.country || '' }
-        ]));
-        const leagueById = new Map(leagueList.map(x => [String(x.id), x]));
-
-        let collected = [];
-        let pagination = null;
-        let source = 'stored-matches';
-        const warnings = [];
-        const failedLeagues = [];
-        const checkedLeagues = [];
-        let pendingLeagues = [];
-        let nextBatchIndex = null;
-
-        if (selectedLeague) {
-          const q = new URLSearchParams({ sport: 'football', league: selectedLeague, limit: String(limit), date, tz });
-          if (url.searchParams.has('status')) q.set('status', url.searchParams.get('status'));
-          const r = await readJson(await upstream(`/v1/matches?${q.toString()}`, key, 90));
-          if (r.status >= 400) return json(r.data, r.status);
-          collected = arr(r.data);
-          checkedLeagues.push(String(selectedLeague));
-          source = 'league-matches';
-        } else {
-          // 1) جلب stored/matches فقط في الدفعة الأولى كقاعدة سريعة
-          if (batchIndex === 0) {
-            const q = new URLSearchParams({ sport: 'football', limit: '200', offset: '0', sort: 'asc', date, tz });
-            if (url.searchParams.has('status')) q.set('status', url.searchParams.get('status'));
-            const first = await readJson(await upstream(`/v1/stored/matches?${q.toString()}`, key, 90));
-            if (first.status < 400) {
-              collected.push(...arr(first.data));
-              pagination = first.data?.pagination || null;
-              const total = Number(pagination?.total || 0);
-              const pageCount = total > 0 ? Math.min(10, Math.ceil(total / 200)) : 1;
-              for (let page = 1; page < pageCount; page++) {
-                q.set('offset', String(page * 200));
-                const next = await readJson(await upstream(`/v1/stored/matches?${q.toString()}`, key, 90));
-                if (next.status >= 400) {
-                  warnings.push(`تعذر تحميل الصفحة ${page + 1} من stored/matches`);
-                  break;
-                }
-                const batch = arr(next.data);
-                collected.push(...batch);
-                if (batch.length < 200) break;
-              }
-            } else {
-              warnings.push('stored/matches غير متاح أو أرجع خطأ؛ يتم الاعتماد على دفعات /v1/matches لكل بطولة.');
-              source = 'leagues-matches-batches';
-            }
-          } else {
-            source = 'leagues-matches-batches';
-          }
-
-          // 2) لا نعتبر البطولة مكتملة لمجرد ظهور مباراة واحدة منها في stored/matches.
-          //    نستعلم البطولات على دفعات (batch / batch_size) دون حد ثابت 40.
-          const targetLeagues = verifyAll
-            ? leagueList
-            : leagueList; // كل البطولات تخضع للدفعات للتحقق من الاكتمال
-
-          const start = batchIndex * batchSize;
-          const end = start + batchSize;
-          const currentBatch = targetLeagues.slice(start, end);
-          pendingLeagues = targetLeagues.slice(end).map(lg => ({ id: String(lg.id), name: lg.name || '' }));
-          if (pendingLeagues.length > 0) nextBatchIndex = batchIndex + 1;
-
-          const batchTasks = currentBatch.map(async lg => {
-            if (!lg?.id) return [];
-            const lq = new URLSearchParams({ sport: 'football', league: String(lg.id), date, tz });
-            const lr = await readJson(await upstream(`/v1/matches?${lq.toString()}`, key, 120));
-            if (lr.status >= 400) {
-              failedLeagues.push({ id: String(lg.id), name: lg.name || '', status: lr.status });
-              return [];
-            }
-            checkedLeagues.push(String(lg.id));
-            return arr(lr.data).map(row => ({ ...row, league_id: row.league_id ?? lg.id }));
-          });
-
-          const settled = await Promise.allSettled(batchTasks);
-          let supplementedCount = 0;
-          for (const s of settled) {
-            if (s.status === 'fulfilled' && s.value.length) {
-              collected.push(...s.value);
-              supplementedCount += s.value.length;
-            }
-          }
-          if (supplementedCount > 0 && batchIndex === 0) source = `${source}+league-batch-verify`;
-          if (pendingLeagues.length > 0) {
-            warnings.push(`لم يتم فحص ${pendingLeagues.length} بطولة بعد. استخدم ?batch=${nextBatchIndex}&batch_size=${batchSize} لاستكمال الجلب.`);
-          }
+      let match;
+      if ((match = url.pathname.match(/^\/api\/matches\/([^/]+)\/players\/([^/]+)$/))) {
+        const [, matchId, playerId] = match;
+        if (!isId(matchId, 'm') || !isId(playerId, 'p')) return json({ error: 'معرّف المباراة أو اللاعب غير صحيح.' }, 400);
+        const body = await upstream(`/matches/${matchId}/players/${playerId}`, key, ctx, 600);
+        return json({ data: unwrap(body) });
+      }
+      if ((match = url.pathname.match(/^\/api\/matches\/([^/]+)\/players$/))) {
+        const id = match[1]; if (!isId(id, 'm')) return json({ error: 'معرّف المباراة غير صحيح.' }, 400);
+        const body = await upstream(`/matches/${id}/players`, key, ctx, 600);
+        return json({ data: arr(unwrap(body)) });
+      }
+      if ((match = url.pathname.match(/^\/api\/matches\/([^/]+)\/live$/))) {
+        const id = match[1]; if (!isId(id, 'm')) return json({ error: 'معرّف المباراة غير صحيح.' }, 400);
+        const body = await upstream(`/matches/${id}/live`, key, ctx, 0);
+        return json({ data: unwrap(body) });
+      }
+      if ((match = url.pathname.match(/^\/api\/matches\/([^/]+)$/))) {
+        const id = match[1]; if (!isId(id, 'm')) return json({ error: 'معرّف المباراة غير صحيح.' }, 400);
+        const [body, catalogue] = await Promise.all([upstream(`/matches/${id}`, key, ctx, 300), getCatalogue(key, ctx)]);
+        return json({ data: matchShape(unwrap(body), catalogue) });
+      }
+      if ((match = url.pathname.match(/^\/api\/(events|statistics|lineups)\/([^/]+)$/))) {
+        const [, kind, id] = match; if (!isId(id, 'm')) return json({ error: 'معرّف المباراة غير صحيح.' }, 400);
+        if (kind === 'events') {
+          const body = await upstream(`/matches/${id}/events`, key, ctx, 30);
+          return json({ data: arr(unwrap(body)) });
         }
-
-        const seen = new Map();
-        for (const row of collected) {
-          const id = row?.id ?? row?.match_id ?? row?.matchId;
-          if (id !== undefined && id !== null && !seen.has(String(id))) {
-            seen.set(String(id), row);
-          }
+        if (kind === 'statistics') {
+          const body = await upstream(`/matches/${id}/stats`, key, ctx, 300);
+          return json({ data: normalizeStats(unwrap(body)) });
         }
-
-        const rows = [...seen.values()].map(row => {
-          const lId = String(row?.league_id ?? (typeof row?.league === 'object' ? row?.league?.id : '') ?? '');
-          const lObj = leagueById.get(lId);
-          const lKey = String(lObj?.name || (typeof row?.league === 'string' ? row.league : row?.league?.name) || '').toLowerCase();
-          const info = leagueByName.get(lKey) || (lObj ? { id: lObj.id, name: lObj.name, countryName: lObj.country || '', countryCode: lObj.country_code || '' } : {});
-          return bbsMatch(row, info);
-        });
-
-        rows.sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
-        const coverage = (failedLeagues.length > 0 || pendingLeagues.length > 0 || warnings.length > 0)
-          ? 'partial'
-          : 'complete_for_source';
-
-        return json({
-          data: rows,
-          pagination,
-          meta: {
-            source,
-            returned: rows.length,
-            total: pagination?.total ?? rows.length,
-            leagues_total: leagueList.length,
-            batch_index: batchIndex,
-            batch_size: batchSize,
-            next_batch_index: nextBatchIndex,
-            checked_leagues_count: checkedLeagues.length,
-            pending_leagues_count: pendingLeagues.length,
-            pending_leagues: pendingLeagues.slice(0, 50),
-            failed_leagues: failedLeagues,
-            coverage,
-            date,
-            timezone: tz,
-            warnings
-          }
-        }, 200, 'public, max-age=60');
+        const [body, catalogue] = await Promise.all([upstream(`/matches/${id}/lineups`, key, ctx, 120), getCatalogue(key, ctx)]);
+        const data = unwrap(body) || {};
+        return json({ data: {
+          homeTeam: lineupSide(data.home, data.home_team), awayTeam: lineupSide(data.away, data.away_team),
+          homeConfirmed: !!data.home?.confirmed, awayConfirmed: !!data.away?.confirmed,
+          homeTeamRef: teamRef(data.home_team), awayTeamRef: teamRef(data.away_team)
+        } });
       }
-
-      if (url.pathname === '/api/leagues') {
-        const r = await readJson(await upstream('/v1/leagues?sport=football', key, 21600));
-        if (r.status >= 400) return json(r.data, r.status);
-        const leagues = arr(r.data).map(x => ({
-          id: x.id,
-          name: x.name || x.id,
-          countryCode: x.country_code || x.country?.code || x.country || '',
-          countryName: x.country_name || x.country?.name || x.country || ''
-        }));
-        return json({ data: leagues, meta: r.data?.meta }, 200, 'public, max-age=21600');
+      if ((match = url.pathname.match(/^\/api\/players\/([^/]+)$/))) {
+        const id = match[1]; if (!isId(id, 'p')) return json({ error: 'معرّف اللاعب غير صحيح.' }, 400);
+        const body = await upstream(`/players/${id}`, key, ctx, 86400);
+        return json({ data: unwrap(body) });
       }
-
-      if (url.pathname === '/api/countries') {
-        const r = await readJson(await upstream('/v1/leagues?sport=football', key, 21600));
-        if (r.status >= 400) return json(r.data, r.status);
-        const map = new Map();
-        for (const x of arr(r.data)) {
-          const name = x.country_name || x.country?.name || x.country || '';
-          const code = x.country_code || x.country?.code || x.country || name;
-          if (name) map.set(String(code), { code: String(code), name });
-        }
-        return json({ data: [...map.values()] }, 200, 'public, max-age=21600');
+      if ((match = url.pathname.match(/^\/api\/teams\/([^/]+)$/))) {
+        const id = match[1]; if (!isId(id, 't')) return json({ error: 'معرّف الفريق غير صحيح.' }, 400);
+        const body = await upstream(`/teams/${id}`, key, ctx, 86400);
+        return json({ data: unwrap(body) });
       }
-
-      if ((m = url.pathname.match(/^\/api\/matches\/([0-9a-f-]{36})$/i))) {
-        if (!isUuid(m[1])) return json({ error: 'Invalid match ID' }, 400);
-        const r = await readJson(await upstream(`/v1/matches/${m[1]}`, key, 45));
-        if (r.status >= 400) return json(r.data, r.status);
-        const d = r.data?.data ?? r.data;
-        return json({ data: bbsMatch(d), meta: r.data?.meta }, 200, 'public, max-age=45');
-      }
-
-      if ((m = url.pathname.match(/^\/api\/events\/([0-9a-f-]{36})$/i))) {
-        if (!isUuid(m[1])) return json({ error: 'Invalid match ID' }, 400);
-        return upstream(`/v1/matches/${m[1]}/events?sport=football`, key, 45);
-      }
-
-      if ((m = url.pathname.match(/^\/api\/statistics\/([0-9a-f-]{36})$/i))) {
-        if (!isUuid(m[1])) return json({ error: 'Invalid match ID' }, 400);
-        const primary = await readJson(await upstream(`/v1/matches/${m[1]}/statistics`, key, 300));
-        const pd = primary.data?.data ?? primary.data;
-        const hasStats = pd && typeof pd === 'object' && Object.keys(pd).some(k => pd[k] && typeof pd[k] === 'object' && Object.keys(pd[k]).length);
-        if (primary.status < 400 && hasStats) return json(primary.data, 200, 'public, max-age=300');
-        const fallback = await readJson(await upstream(`/v1/stored/matches/${m[1]}/stats`, key, 300));
-        if (fallback.status < 400 && arr(fallback.data?.data?.players).length) {
-          return json({ data: fallback.data.data, meta: { ...fallback.data.meta, source: 'stored-stats-fallback' } }, 200, 'public, max-age=300');
-        }
-        return json(primary.status < 400 ? primary.data : fallback.data, primary.status < 400 ? 200 : fallback.status);
-      }
-
-      if ((m = url.pathname.match(/^\/api\/lineups\/([0-9a-f-]{36})$/i))) {
-        if (!isUuid(m[1])) return json({ error: 'Invalid match ID' }, 400);
-        const r = await readJson(await upstream(`/v1/stored/matches/${m[1]}/lineups`, key, 300));
-        if (r.status >= 400) return json(r.data, r.status);
-        return json({ data: lineupNormalize(r.data), meta: r.data?.meta }, 200, 'public, max-age=300');
-      }
-
-      if ((m = url.pathname.match(/^\/api\/teams\/([0-9a-f-]{36})$/i))) {
-        if (!isUuid(m[1])) return json({ error: 'Invalid team ID' }, 400);
-        return upstream(`/v1/teams/${m[1]}?sport=football`, key, 86400);
-      }
-
-      if (url.pathname === '/api/players') {
-        const q = new URLSearchParams({
-          sport: 'football',
-          limit: String(Math.min(200, Math.max(1, Number(url.searchParams.get('limit')) || 30))),
-          offset: String(Math.max(0, Number(url.searchParams.get('offset')) || 0))
-        });
-        if (url.searchParams.get('name')) q.set('name', url.searchParams.get('name'));
-        if (url.searchParams.get('league')) q.set('league', url.searchParams.get('league'));
-        const r = await readJson(await upstream(`/v1/players?${q.toString()}`, key, 300));
-        if (r.status >= 400) return json(r.data, r.status);
-        return json({
-          data: arr(r.data).map(playerCard),
-          pagination: r.data?.pagination,
-          meta: { ...(r.data?.meta || {}), headshot_note: r.data?.meta?.headshot_note || 'صور اللاعبين على BigBallsData تتطلب باقة Solo أو أعلى؛ قد تظهر الصورة فارغة على الخطة المجانية.' }
-        }, 200, 'public, max-age=300');
-      }
-
-      if ((m = url.pathname.match(/^\/api\/players\/([0-9a-f-]{36})$/i))) {
-        if (!isUuid(m[1])) return json({ error: 'Invalid player ID' }, 400);
-        const [profile, detail] = await Promise.all([
-          readJson(await upstream(`/v1/players/${m[1]}/profile`, key, 3600)),
-          readJson(await upstream(`/v1/players/${m[1]}?sport=football`, key, 3600))
-        ]);
-        if (profile.status >= 400 && detail.status >= 400) return json(profile.data, profile.status);
-        const normalized = profileNormalize(profile.status < 400 ? profile.data : null, detail.status < 400 ? detail.data : null);
-        return json({
-          data: normalized,
-          meta: { ...(profile.data?.meta || {}), ...(detail.data?.meta || {}), headshot_note: detail.data?.meta?.headshot_note || 'صور اللاعبين تتطلب باقة Solo أو أعلى.' }
-        }, 200, 'public, max-age=3600');
-      }
-
-      if ((m = url.pathname.match(/^\/api\/players\/([0-9a-f-]{36})\/statistics$/i))) {
-        if (!isUuid(m[1])) return json({ error: 'Invalid player ID' }, 400);
-        const r = await readJson(await upstream(`/v1/players/${m[1]}/club-form`, key, 3600));
-        if (r.status >= 400) return json(r.data, r.status);
-        const normalized = statsNormalize(r.data);
-        return json({
-          data: normalized,
-          meta: { ...(r.data?.meta || {}), available: normalized.available, note: normalized.available ? '' : 'لا توجد سجلات مواسم مرتبطة بهذا اللاعب في قاعدة بيانات المصدر.' }
-        }, 200, 'public, max-age=3600');
-      }
-
-      if ((m = url.pathname.match(/^\/api\/players\/([0-9a-f-]{36})\/transfers$/i))) {
-        if (!isUuid(m[1])) return json({ error: 'Invalid player ID' }, 400);
-        const fetchedAt = new Date().toISOString();
-        const r = await readJson(await upstream(`/v1/players/${m[1]}/transfers`, key, 86400));
-        const bbdRows = r.status < 400 ? arr(r.data) : [];
-        const combined = [...bbdRows];
-        const sources = [];
-        if (r.status < 400) sources.push('BigBallsData');
-
-        if (env.TRANSFER_HISTORY_API_URL && env.TRANSFER_HISTORY_API_KEY) {
-          try {
-            const extUrl = new URL(env.TRANSFER_HISTORY_API_URL);
-            extUrl.searchParams.set('player_id', m[1]);
-            const extRes = await fetch(extUrl.toString(), {
-              headers: { Authorization: `Bearer ${env.TRANSFER_HISTORY_API_KEY}`, Accept: 'application/json' }
-            });
-            if (extRes.ok) {
-              const extJson = await extRes.json();
-              const extRows = arr(extJson).map(x => ({ ...x, source: x.source || 'LicensedTransferProvider' }));
-              combined.push(...extRows);
-              sources.push('LicensedTransferProvider');
-            }
-          } catch {
-            // تجاهل فشل المصدر الإضافي دون كسر استجابة BigBallsData
-          }
-        }
-
-        const transfers = normalizeTransfers(combined, sources[0] || 'BigBallsData', fetchedAt);
-        const incomplete = transfers.length === 0 || !env.TRANSFER_HISTORY_API_URL;
-        return json({
-          data: transfers,
-          meta: {
-            sources,
-            last_updated: fetchedAt,
-            coverage_status: transfers.length === 0 ? 'incomplete' : (incomplete ? 'partial_source_only' : 'multi_source'),
-            warning: transfers.length === 0
-              ? TRANSFER_INCOMPLETE_MSG
-              : (incomplete ? `${TRANSFER_INCOMPLETE_MSG} (لم يتم ربط مصدر تاريخي مرخّص إضافي).` : null)
-          }
-        }, 200, 'public, max-age=3600');
-      }
-
-      if ((m = url.pathname.match(/^\/api\/players\/([0-9a-f-]{36})\/trophies$/i))) {
-        if (!isUuid(m[1])) return json({ error: 'Invalid player ID' }, 400);
-        return upstream(`/v1/players/${m[1]}/trophies`, key, 86400);
-      }
-
-      return json({ error: 'Unknown API route' }, 404);
-    } catch (e) {
-      return json({ error: 'BigBallsData request failed', detail: String(e) }, 502);
+      return json({ error: 'المسار المطلوب غير متاح في PitchAPI.' }, 404);
+    } catch (error) {
+      return errorResponse(error, error.status || 502);
     }
   }
 };

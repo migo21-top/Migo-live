@@ -1,5 +1,39 @@
-<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PLAYR — موسوعة اللاعبين</title><link rel="stylesheet" href="style.css"><script defer src="players.js"></script></head><body><div class="wrap">
-<header class="top"><a class="brand" href="index.html">PLAYR<span>.</span></a><nav class="nav"><a href="index.html">الرئيسية</a><a class="active" href="players.html">اللاعبون</a><a href="live.html">المباريات</a><a href="ai.html">المساعد الذكي</a></nav></header>
-<main><section class="hero"><div class="eyebrow">PLAYER DATABASE</div><h1>موسوعة <span style="color:var(--green)">اللاعبين</span></h1><p>ابحث عن اللاعبين واعرض ملفاتهم وإحصاءاتهم ومسيرتهم من بيانات BigBallsData.</p><div class="search"><input id="player-search" type="search" placeholder="اكتب اسم اللاعب بالإنجليزية أو العربية"><button class="btn primary" id="player-search-btn" type="button">بحث</button></div><p id="player-status" class="muted" aria-live="polite">اكتب اسم لاعب للبحث.</p></section>
-<section class="panel compare-panel"><div class="section-head"><h2>مقارنة اللاعبين</h2><button class="btn primary" id="compare-btn" type="button" disabled>قارن اللاعبين</button></div><p class="muted">اختر لاعبين من نتائج البحث للمقارنة بين الإحصائيات المتاحة.</p><div id="compare-selection" class="compare-selection">لم يتم اختيار لاعبين.</div><div id="compare-result"></div></section>
-<div class="grid" id="players-grid"></div></main><footer class="footer">PLAYR — ملفات اللاعبين والإحصائيات تُحمّل مباشرة من BigBallsData.</footer></div></body></html>
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>PLAYR — ملفات اللاعبين</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="wrap">
+    <header class="top">
+      <a class="brand" href="index.html">PLAYR<span>.</span></a>
+      <nav class="nav">
+        <a href="index.html">الرئيسية</a>
+        <a class="active" href="players.html">اللاعبون</a>
+        <a href="live.html">المباريات</a>
+      </nav>
+    </header>
+    <main>
+      <section class="hero">
+        <div class="eyebrow">PLAYER PROFILES</div>
+        <h1>ملفات <span style="color:var(--green)">اللاعبين</span></h1>
+        <p>يوفر PitchAPI ملفات اللاعبين من خلال معرّفات تظهر في تشكيلات المباريات وإحصاءاتها، ولا يوفر بحثًا عامًا عن اللاعب بالاسم.</p>
+      </section>
+      <section class="panel">
+        <h2>طريقة فتح ملف لاعب</h2>
+        <ol>
+          <li>افتح صفحة المباريات.</li>
+          <li>اختر مباراة وافتح تفاصيلها.</li>
+          <li>اضغط على اسم لاعب في التشكيل أو قسم أداء اللاعبين.</li>
+        </ol>
+        <p class="muted">ملف اللاعب يعرض البيانات الأساسية، ويمكنه عرض إحصائيات المباراة التي وصلت منها إلى الملف. البحث العام، سجل الانتقالات، سجل البطولات وإحصائيات المسيرة الموسمية غير متاحة في PitchAPI.</p>
+        <a class="btn primary" href="live.html">افتح المباريات</a>
+      </section>
+    </main>
+    <footer class="footer">PLAYR — ملفات اللاعبين مرتبطة ببيانات المباريات المتاحة من PitchAPI.</footer>
+  </div>
+</body>
+</html>

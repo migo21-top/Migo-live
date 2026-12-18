@@ -15,8 +15,7 @@
         <a href="index.html" data-t="home">الرئيسية</a>
         <a href="players.html" data-t="players">اللاعبون</a>
         <a href="live.html" class="active">المباريات</a>
-        <a href="ai.html" data-t="ai">المساعد الذكي</a>
-        <button class="btn" onclick="toggleLang()" data-lang>English</button>
+        
       </nav>
     </header>
 
@@ -24,7 +23,7 @@
       <section class="live-hero">
         <div class="eyebrow">LIVE FOOTBALL CENTER</div>
         <h1>المباريات <span style="color:var(--green)">والنتائج</span></h1>
-        <p class="muted">متابعة مباشرة للمباريات القادمة والجارية والمنتهية عبر BigBallsData مع تحديث تلقائي وتفاصيل كاملة.</p>
+        <p class="muted">متابعة مباريات الدوريات السبعة عبر PitchAPI، مع النتائج المباشرة والأحداث والتشكيلات وإحصائيات اللاعبين حسب التغطية المتاحة.</p>
       </section>
 
       <section class="live-toolbar" aria-label="أدوات التحكم والفلترة">
@@ -62,7 +61,7 @@
           <div class="live-meta-bar">
             <span class="live-pulse" id="auto-pulse"></span>
             <span id="api-status" class="api-status">جارٍ التحقق...</span>
-            <button class="btn" id="toggle-auto" type="button" style="min-height:34px;padding:4px 10px;font-size:12px">تحديث تلقائي: مفعل</button>
+            <button class="btn" id="toggle-auto" type="button" style="min-height:34px;padding:4px 10px;font-size:12px">تحديث تلقائي: متوقف</button>
           </div>
         </div>
       </section>
@@ -73,22 +72,12 @@
         <button class="btn" id="load-more-btn" type="button" hidden>Load More</button>
       </div>
 
-      <section style="margin-top:42px">
-        <div class="section-head">
-          <h2>بحث سريع عن لاعب (BigBallsData)</h2>
-        </div>
-        <div class="search">
-          <input id="playerName" placeholder="اسم اللاعب بالإنجليزية أو العربية">
-          <button class="btn primary" id="searchPlayer" type="button">بحث</button>
-        </div>
-        <p id="player-status" class="muted" style="margin-top:10px"></p>
-        <div id="players-search-grid" class="grid" style="margin-top:14px"></div>
-      </section>
     </main>
 
-    <footer class="footer">PLAYR — البيانات المباشرة تُجلب عبر Cloudflare Worker باستخدام متغير البيئة السري BIGBALLSDATA_API_KEY.</footer>
+    <footer class="footer">PLAYR — البيانات المباشرة تُجلب عبر Cloudflare Worker باستخدام متغير البيئة السري PITCHAPI_KEY.</footer>
   </div>
 
+  <!-- Match Details Modal -->
   <div class="modal-backdrop" id="match-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
     <div class="modal-card">
       <div class="modal-top">
