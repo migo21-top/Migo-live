@@ -211,16 +211,22 @@ export default {
         const catalogue = supportedLeagues(await getCatalogue(key, ctx));
         // PitchAPI has no global team-name search endpoint. Build a reusable directory
         // from each competition's current-season match list (cached per league for 6h).
-        const settled = await Promise.allSettled(catalogue.map(async league => {
-          const seasonRaw = Array.isArray(league.seasons) ? league.seasons[0] : league.seasons;
-          const season = typeof seasonRaw === 'string' ? seasonRaw : (seasonRaw?.name || seasonRaw?.season || seasonRaw?.label || '');
-          if (!season) return [];
+        // Search every season exposed by the catalogue (normally current + previous),
+        // not just today's fixtures or only the newest season.
+        const seasonJobs = catalogue.flatMap(league => {
+          const raw = Array.isArray(league.seasons) ? league.seasons : [league.seasons];
+          const seasons = [...new Set(raw.map(x => typeof x === 'string' ? x : (x?.name || x?.season || x?.label || '')).filter(Boolean))];
+          return seasons.map(season => ({ league, season }));
+        });
+        const settled = await Promise.allSettled(seasonJobs.map(async ({ league, season }) => {
           const body = await upstream(`/leagues/${league.id}/matches?season=${encodeURIComponent(season)}&status=all`, key, ctx, 21600);
-          return arr(unwrap(body)).map(m => ({ match: m, league }));
+          return arr(unwrap(body)).map(m => ({ match: m, league, season }));
         }));
         const teams = new Map();
+        let successfulSeasonLists = 0;
         for (const result of settled) {
           if (result.status !== 'fulfilled') continue;
+          successfulSeasonLists++;
           for (const { match: m, league } of result.value) {
             for (const [side, t] of [['home', m.home_team], ['away', m.away_team]]) {
               if (!t?.id || !String(t.name || '').toLocaleLowerCase().includes(query)) continue;
@@ -231,7 +237,7 @@ export default {
           }
         }
         const data = [...teams.values()].sort((a,b) => a.name.localeCompare(b.name));
-        return json({ data, meta: { competitionsScanned: catalogue.length, note: 'دليل الفرق مستخرج من مباريات الموسم الحالي لكل البطولات المتاحة.' } });
+        return json({ data, meta: { competitionsScanned: catalogue.length, seasonListsScanned: successfulSeasonLists, seasonListsTotal: seasonJobs.length, note: 'دليل الفرق مستخرج من مواسم البطولات المتاحة (الحالي والسابق)، وليس مباريات اليوم فقط.' } });
       }
 
       if (url.pathname === '/api/leagues' || url.pathname === '/api/countries') {

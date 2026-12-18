@@ -97,14 +97,26 @@
         row.center = row.players.reduce((n,x) => n + Number(x.pitch_y), 0) / row.players.length;
       }
       if (clusters.length < 3) return null;
-      // Lowest pitch_y is the goalkeeper end (e.g. forwards are around 0.89).
-      clusters.sort((a,b) => a.center - b.center);
-      let keeper = clusters.shift();
-      if (keeper.players.length > 2) {
-        const single = clusters.findIndex(r => r.players.length === 1);
-        if (single >= 0) keeper = clusters.splice(single,1)[0];
-      }
-      const outfield = clusters.sort((a,b) => b.center - a.center).map(r => r.players);
+      // Determine which end is the goalkeeper by matching the remaining line sizes
+      // against the declared formation. This handles home/away teams whose y-axis
+      // runs in opposite directions; the keeper is always rendered at the bottom.
+      const formation = String(teamObj.formation || '').split('-').map(Number).filter(n => Number.isInteger(n) && n > 0);
+      const mismatch = rows => {
+        if (!formation.length || rows.length !== formation.length) return 999;
+        const direct = rows.reduce((n,r,i) => n + Math.abs(r.players.length - formation[i]), 0);
+        const reverse = rows.reduce((n,r,i) => n + Math.abs(r.players.length - formation[formation.length - 1 - i]), 0);
+        return Math.min(direct, reverse);
+      };
+      const fromLow = clusters.slice(1), fromHigh = clusters.slice(0, -1);
+      const lowScore = mismatch(fromLow), highScore = mismatch(fromHigh);
+      let keeperIndex;
+      if (lowScore < highScore) keeperIndex = 0;
+      else if (highScore < lowScore) keeperIndex = clusters.length - 1;
+      else if (clusters[0].players.length !== clusters[clusters.length - 1].players.length) keeperIndex = clusters[0].players.length < clusters[clusters.length - 1].players.length ? 0 : clusters.length - 1;
+      else keeperIndex = 0; // documented coordinate convention fallback
+      const keeper = clusters[keeperIndex];
+      const outfield = clusters.filter((_,i) => i !== keeperIndex).sort((a,b) => keeperIndex === 0 ? b.center - a.center : a.center - b.center).map(r => r.players);
+      if (keeper.players.length > 2) return null;
       return { keeper: keeper.players, outfield };
     };
     const coords = coordinateRows();
