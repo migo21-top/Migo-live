@@ -82,61 +82,56 @@
     const players = sourceRows.flatMap(r => Array.isArray(r) ? r : [r]).filter(Boolean);
     if (!players.length) return `<div class="lineup-box"><h4>${esc(teamName(teamObj))}</h4><p class="muted">التشكيلة غير متاحة لهذه المباراة حتى الآن.</p></div>`;
 
-    // Render a simple numbered list: goalkeeper, defenders, midfielders, attackers.
-    // Starter position_id is a formation slot, not a positional category. Infer the
-    // keeper row from pitch coordinates and match the remaining row sizes to formation.
+    // PitchAPI starter position_id is a grid slot, never a role code.
+    // Use the one-player end row as goalkeeper, then read the remaining
+    // coordinate rows from the defensive end toward the attacking end.
     const formation = String(teamObj.formation || '').split('-').map(Number).filter(n => Number.isInteger(n) && n > 0);
-    const coords = players.filter(p => Number.isFinite(Number(p.pitch_y)) && Number(p.pitch_y) >= 0 && Number(p.pitch_y) <= 1);
+    const coords = players.filter(p => p.pitch_y !== null && p.pitch_y !== undefined && Number.isFinite(Number(p.pitch_y)) && Number(p.pitch_y) >= 0 && Number(p.pitch_y) <= 1);
     let keeper = [], outfieldRows = [];
     if (coords.length >= Math.max(7, Math.floor(players.length * 0.7))) {
       const sorted = [...coords].sort((a,b) => Number(a.pitch_y) - Number(b.pitch_y));
       const clusters = [];
       for (const player of sorted) {
         const y = Number(player.pitch_y);
-        let row = clusters.find(r => Math.abs(r.center-y) <= 0.075);
+        let row = clusters.find(r => Math.abs(r.center-y) <= 0.045);
         if (!row) { row = { center:y, players:[] }; clusters.push(row); }
         row.players.push(player);
         row.center = row.players.reduce((n,p) => n + Number(p.pitch_y), 0) / row.players.length;
       }
-      const score = rows => {
-        if (!formation.length || rows.length !== formation.length) return 999;
-        return Math.min(
-          rows.reduce((n,r,i)=>n+Math.abs(r.players.length-formation[i]),0),
-          rows.reduce((n,r,i)=>n+Math.abs(r.players.length-formation[formation.length-1-i]),0)
-        );
-      };
-      if (clusters.length >= 2) {
-        const low = clusters.slice(1), high = clusters.slice(0,-1);
-        const lowScore = score(low), highScore = score(high);
-        let keeperIndex;
-        if (lowScore < highScore) keeperIndex = 0;
-        else if (highScore < lowScore) keeperIndex = clusters.length-1;
-        else keeperIndex = clusters[0].players.length <= clusters[clusters.length-1].players.length ? 0 : clusters.length-1;
-        if (clusters[keeperIndex].players.length <= 2) {
-          keeper = clusters[keeperIndex].players;
-          outfieldRows = clusters.filter((_,i)=>i!==keeperIndex).sort((a,b)=>keeperIndex===0 ? b.center-a.center : a.center-b.center).map(r=>r.players);
-        }
+      const fits = rows => formation.length === rows.length && rows.every((r,i) => r.players.length === formation[i]);
+      const lowEnd = clusters[0], highEnd = clusters[clusters.length-1];
+      let keeperAt = -1;
+      if (lowEnd?.players.length === 1 && fits(clusters.slice(1))) keeperAt = 0;
+      else if (highEnd?.players.length === 1 && fits(clusters.slice(0,-1))) keeperAt = clusters.length-1;
+      else if (lowEnd?.players.length === 1 && clusters.length === formation.length+1) keeperAt = 0;
+      else if (highEnd?.players.length === 1 && clusters.length === formation.length+1) keeperAt = clusters.length-1;
+      if (keeperAt >= 0) {
+        keeper = clusters[keeperAt].players;
+        // If keeper is at the low-y end, defense is the next higher-y row.
+        // If at the high-y end, defense is the next lower-y row.
+        outfieldRows = clusters.filter((_,i)=>i!==keeperAt)
+          .sort((a,b)=> keeperAt===0 ? a.center-b.center : b.center-a.center)
+          .map(r=>r.players);
       }
     }
     if (!keeper.length) {
-      // Fallback: the goalkeeper is commonly first in the provider lineup payload.
-      keeper = [players[0]];
-      const remaining = players.slice(1);
-      if (formation.length && formation.reduce((a,b)=>a+b,0) === remaining.length) {
-        let at = 0;
-        const lines = formation.map(n => { const row=remaining.slice(at,at+n); at+=n; return row; });
-        outfieldRows = lines.reverse(); // defense -> midfield -> attack
+      // Do not guess a goalkeeper from array order. Position labels are not
+      // reliable for starters; show the provider's row order as unclassified.
+      const rows = sourceRows.map(r=>Array.isArray(r)?r:[r]).filter(r=>r.length);
+      const flatRows = rows.length > 1 ? rows : [players];
+      const first = flatRows[0] || [];
+      if (first.length === 1 && players.length > 1) {
+        keeper = first;
+        outfieldRows = flatRows.slice(1);
       } else {
-        const rows = sourceRows.map(r=>Array.isArray(r)?r:[r]).filter(r=>r.length);
-        outfieldRows = rows.slice().reverse().filter(r=>!r.includes(keeper));
-        if (!outfieldRows.length) outfieldRows = [remaining];
+        keeper = [];
+        outfieldRows = flatRows;
       }
     }
-    // Regardless of the provider's pitch orientation, show the requested reading order.
-    const labels = ['الدفاع','الوسط','الهجوم'];
+    const labels = ['الدفاع','الوسط','الهجوم','خط إضافي'];
     const sections = [
-      { title:'حارس المرمى', players:keeper },
-      ...outfieldRows.map((row,i)=>({ title: labels[Math.min(i,2)] || 'خط إضافي', players:row }))
+      ...(keeper.length ? [{ title:'حارس المرمى', players:keeper }] : [{ title:'الحارس غير محدد من بيانات المصدر', players:[] }]),
+      ...outfieldRows.map((row,i)=>({ title: labels[Math.min(i,labels.length-1)], players:row }))
     ];
     const numberName = p => `<li><span class="lineup-number">${esc(p.number ?? '—')}</span><span>${esc(p.name || 'لاعب')}</span>${p.is_captain ? '<small class="captain-tag">C</small>' : ''}</li>`;
     const confirmation = teamObj.confirmed ? 'تشكيل مؤكد' : `تشكيل متوقع${teamObj.lineupType ? ` · ${esc(teamObj.lineupType)}` : ''}`;
