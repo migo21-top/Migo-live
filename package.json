@@ -1,12 +1,11 @@
 {
-  "name": "playr-live-demo",
-  "version": "1.0.0",
+  "name": "playr",
   "private": true,
-  "description": "PLAYR football platform with Highlightly live data integration",
+  "version": "1.0.0",
   "scripts": {
-    "start": "node server.js"
+    "deploy": "wrangler deploy"
   },
-  "engines": {
-    "node": ">=18"
+  "devDependencies": {
+    "wrangler": "^4.0.0"
   }
 }
