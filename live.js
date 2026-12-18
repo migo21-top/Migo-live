@@ -98,14 +98,35 @@
     };
     const groups = { gk: [], def: [], mid: [], att: [], unknown: [] };
     players.forEach(p => groups[groupOf(p) || 'unknown'].push(p));
-    // Keep the provider's line grouping for players whose position metadata is absent.
-    // Explicit positions always take precedence, so a goalkeeper cannot drift into another line.
+    // Fallback to the provider's pitch-coordinate rows when position IDs are absent
+    // or use a provider-specific numbering scheme. Keep every player in exactly one row.
     if (groups.unknown.length) {
-      const fallback = originalRows.map(row => row.filter(p => !groupOf(p))).filter(row => row.length);
-      if (!groups.gk.length && fallback.length) groups.gk.push(...fallback.pop().slice(0, 1));
-      const rest = fallback.flat();
-      const target = [groups.def, groups.mid, groups.att];
-      rest.forEach((p, i) => target[Math.min(2, Math.floor(i * 3 / Math.max(rest.length, 1)))].push(p));
+      const fallbackRows = originalRows.map(row => row.filter(p => !groupOf(p))).filter(row => row.length);
+      const coord = p => Number(p?.pitch_y);
+      const hasCoords = fallbackRows.some(row => row.some(p => Number.isFinite(coord(p))));
+      if (hasCoords) {
+        const sortedRows = [...fallbackRows].sort((a, b) => {
+          const avg = row => row.reduce((n, p) => n + (Number.isFinite(coord(p)) ? coord(p) : 50), 0) / row.length;
+          return avg(a) - avg(b);
+        });
+        // Goalkeeper is normally the single-player row at one end of the pitch.
+        let keeperIndex = sortedRows.findIndex(row => row.length === 1);
+        if (keeperIndex < 0) keeperIndex = sortedRows.length - 1;
+        const keeperRow = sortedRows.splice(keeperIndex, 1)[0] || [];
+        if (!groups.gk.length) groups.gk.push(...keeperRow);
+        const keeperWasAtLowY = keeperIndex === 0;
+        const outfieldRows = keeperWasAtLowY ? sortedRows : sortedRows.reverse();
+        const targets = [groups.def, groups.mid, groups.att];
+        outfieldRows.forEach((row, i) => targets[Math.min(2, Math.floor(i * 3 / Math.max(outfieldRows.length, 1)))].push(...row));
+      } else {
+        // No positions or coordinates: preserve provider rows, assigning the smallest edge row as keeper.
+        const fallback = [...fallbackRows];
+        let keeperIndex = fallback.findIndex(row => row.length === 1);
+        if (keeperIndex < 0) keeperIndex = fallback.length - 1;
+        if (!groups.gk.length && keeperIndex >= 0) groups.gk.push(...fallback.splice(keeperIndex, 1)[0]);
+        const targets = [groups.def, groups.mid, groups.att];
+        fallback.forEach((row, i) => targets[Math.min(2, Math.floor(i * 3 / Math.max(fallback.length, 1)))].push(...row));
+      }
     }
     // Display order is top-to-bottom: attack, midfield, defence, goalkeeper.
     const orderedRows = [groups.att, groups.mid, groups.def, groups.gk].filter(row => row.length);

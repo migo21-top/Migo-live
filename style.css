@@ -383,3 +383,10 @@ main{min-height:calc(100vh - 150px)}
 .pitch-row-attack{flex:1}
 .pitch-player{max-width:90px}
 @media(max-width:700px){.football-pitch{min-height:450px;padding:24px 5px 16px;gap:8px}.pitch-row{min-height:48px}.pitch-player{max-width:68px}.pitch-row-goalkeeper{flex-basis:58px}}
+
+/* Formation alignment: one goalkeeper is centered at the bottom of each pitch. */
+.pitch-row-goalkeeper{display:flex!important;justify-content:center!important;align-items:center!important;width:100%;min-height:68px;flex:0 0 68px!important;}
+.pitch-row-goalkeeper .pitch-player{margin-inline:auto;}
+.pitch-row-attack,.pitch-row-midfield,.pitch-row-defence{display:flex;justify-content:space-evenly;align-items:center;width:100%;}
+.pitch-row-attack .pitch-player,.pitch-row-midfield .pitch-player,.pitch-row-defence .pitch-player{flex:0 1 90px;}
+@media(max-width:700px){.pitch-row-goalkeeper{min-height:60px;flex-basis:60px!important}.pitch-row-attack .pitch-player,.pitch-row-midfield .pitch-player,.pitch-row-defence .pitch-player{flex-basis:64px}}
