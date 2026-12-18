@@ -266,7 +266,7 @@ async function initLiveCenter() {
     try {
       const health = await apiGet("/api/health");
       if (!health.configured) {
-        throw new Error("المتغير السري HIGHLIGHTLY_API_KEY غير مضبوط في Cloudflare Worker.");
+        throw new Error("المتغير السري BIGBALLSDATA_API_KEY غير مضبوط في Cloudflare Worker.");
       }
       const qs = new URLSearchParams({
         date: dateInput.value || cairoToday(),

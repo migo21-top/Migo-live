@@ -1,30 +1,38 @@
-PLAYR - Updated build
+PLAYR — BigBallsData integration build
 
-This archive is based on the supplied PLAYR_UPGRADED_COMPLETE.zip and preserves the existing Cloudflare Worker deployment structure.
-
-Implemented:
-- Rebuilt live match filtering using Highlightly's actual match, league and country data shapes.
-- Loads all league pages (within a safety cap), country list, and paginated match results.
-- Filters by league ID and country code; team search; status tabs and counts; date navigation; sorting; load-more batches.
-- Match detail modal uses documented match, events, statistics and lineups endpoints.
-- Rebuilt player search against /api/players, dynamic profile pages via /api/players/{id}, and player statistics via /api/players/{id}/statistics.
-- Added player comparison from available season/competition statistics.
-- Removed hard-coded demo player cards from the home page and linked to live player/match sections.
-- Added Cloudflare Worker routes for /api/leagues, /api/countries and /api/players/{id}/statistics.
+This ZIP switches the website API adapter from Highlightly to BigBallsData while keeping the existing Cloudflare Workers + static assets structure.
 
 Cloudflare setup:
-- Keep the existing HIGHLIGHTLY_API_KEY secret configured in Worker settings.
-- Keep the existing Workers Builds configuration and wrangler.jsonc.
-- Deploy with the existing command: npx wrangler deploy
+1. Open Workers & Pages → your PLAYR Worker → Settings → Variables and Secrets.
+2. Add/confirm a Secret named BIGBALLSDATA_API_KEY and paste the BigBallsData live API key as its value.
+3. Keep the secret private. Do not place it in HTML, JavaScript, GitHub, or this ZIP.
+4. Keep wrangler.jsonc and the existing Workers Builds configuration. Deploy using the configured command: npx wrangler deploy.
+5. Check /api/health. It should report configured:true and provider:"BigBallsData".
 
-Important:
-- No API key is included in this archive.
-- API plan coverage and actual availability can vary by account and match/player. Missing source data is displayed as unavailable rather than fabricated.
-- After deployment, test /api/health, /api/leagues, /api/countries, /api/matches?date=YYYY-MM-DD&timezone=Africa/Cairo&limit=100, and a known player search.
+API routes used (free-tier surfaces):
+- GET /v1/matches?sport=football — match list, dates and scores.
+- GET /v1/leagues?sport=football — leagues and country options.
+- GET /v1/players?sport=football&name=... — player search.
+- GET /v1/players/{id}/profile — player profile.
+- GET /v1/players/{id}/club-form — available football player season form.
+- GET /v1/players/{id}/transfers and /trophies — career records where available.
+- GET /v1/matches/{id}/events — free scoring-event view.
+- GET /v1/stored/matches/{id}/lineups — stored football lineups where available.
+- GET /v1/matches/{id}/statistics — team match statistics where available.
+- GET /v1/teams/{id} — team crest/profile.
 
-PLAYR FINAL FIX PATCH (2026-12-18)
-- Player career statistics now read Highlightly's perCompetition list (or perClub only as a fallback), never both. Totals are explicitly scoped to the seasons/competitions returned by the API, so they are not presented as guaranteed official all-time career records.
-- Match details now use the documented /matches/{id} detail payload for events, team statistics, venue, referee, forecast and round where covered.
-- Lineups are rendered as a pitch view using Highlightly's formation and 2D initialLineup rows, with substitutes listed below each pitch.
-- Added a cached /api/teams/{id} fallback to retrieve missing team crests where Highlightly has a team logo available.
-- Player and team images use graceful placeholders if Highlightly returns an empty/missing image URL. No fabricated stats or photos are inserted.
+Important coverage notes:
+- BigBallsData documents 1,000 requests/day on Free, or 2,000/day with GitHub linked. The API key is live traffic; all upstream requests count against its quota. Worker caching is enabled to reduce repeated calls.
+- Free match events provide the scoring-event view; the complete minute-by-minute feed is Pro-only.
+- Lineup coverage is partial. A match may legitimately have no lineup data.
+- The Free football player data surfaces are not a universal all-time career-stat archive. Player totals must be read as the seasons/club rows returned, not claimed as official career totals.
+- The match list schema does not guarantee venue or referee fields. These details remain unavailable when the API does not supply them.
+- Player headshots and team crests depend on the source coverage; missing images use a neutral placeholder, not a fabricated image.
+- This build was syntax-checked and the ZIP archive was integrity-tested. Live API authentication and data coverage must be verified after deployment using your own secret.
+
+Suggested checks after deploy:
+- /api/health
+- /api/leagues
+- /api/countries
+- /api/matches?date=2026-12-18&timezone=Africa/Cairo&limit=100
+- /api/players?name=Cristiano%20Ronaldo&limit=10
