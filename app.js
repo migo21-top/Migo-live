@@ -9,7 +9,7 @@ const dict = {
     playersSub: 'ابحث في قاعدة بيانات Highlightly.',
     empty: 'لا توجد نتائج أو البيانات غير متاحة.',
     aiTitle: 'PLAYR AI ✦', aiSub: 'مساعد متخصص في كرة القدم متصل ببيانات Highlightly الحية.',
-    question: 'مثلاً: احكيلي عن Mohamed Salah أو قارن بين لاعبين...',
+    question: 'مثلاً: احكيلي عن Mohamed Salah...',
     send: 'إرسال السؤال', goals: 'الأهداف', apps: 'المشاركات', assists: 'التمريرات الحاسمة',
     age: 'العمر', career: 'المسيرة والأندية', club: 'النادي الحالي', pos: 'المركز',
     back: 'العودة للاعبين', foot: 'PLAYR — البيانات تُجلب من Highlightly عبر Cloudflare Worker.'
@@ -32,7 +32,8 @@ const dict = {
 };
 
 let lang = localStorage.getItem('playr-lang') || 'ar';
-function T(k) { return dict[lang][k] || k; }
+function T(k) { return (dict[lang] && dict[lang][k]) || k; }
+
 function applyLang() {
   document.documentElement.lang = lang;
   document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
@@ -40,6 +41,7 @@ function applyLang() {
   document.querySelectorAll('[data-ph]').forEach(e => { e.placeholder = T(e.dataset.ph); });
   document.querySelectorAll('[data-lang]').forEach(e => { e.textContent = lang === 'ar' ? 'English' : 'العربية'; });
 }
+
 function toggleLang() {
   lang = lang === 'ar' ? 'en' : 'ar';
   localStorage.setItem('playr-lang', lang);
@@ -52,35 +54,46 @@ function escHtml(s) {
   }[c]));
 }
 
+function extractRows(payload) {
+  if (Array.isArray(payload)) return payload;
+  if (Array.isArray(payload?.data)) return payload.data;
+  if (Array.isArray(payload?.players)) return payload.players;
+  if (Array.isArray(payload?.matches)) return payload.matches;
+  return [];
+}
+
 function pickPlayerFields(raw) {
-  const p = raw?.data && typeof raw.data === 'object' && !Array.isArray(raw.data) ? raw.data : raw;
-  const stats = p?.statistics || p?.stats || {};
-  const age = p?.age ?? (p?.dateOfBirth ? Math.max(0, Math.floor((Date.now() - new Date(p.dateOfBirth).getTime()) / (365.25 * 24 * 3600 * 1000))) : null);
-  const club = p?.team?.name || p?.club?.name || p?.currentTeam?.name || (typeof p?.club === 'string' ? p.club : '');
-  const nat = p?.nationality?.name || p?.country?.name || (typeof p?.nationality === 'string' ? p.nationality : '') || (typeof p?.country === 'string' ? p.country : '');
-  const pos = p?.position?.name || p?.position || '';
-  const goals = p?.goals ?? stats?.goals ?? stats?.totalGoals ?? null;
-  const apps = p?.appearances ?? p?.matches ?? stats?.appearances ?? stats?.matches ?? null;
-  const assists = p?.assists ?? stats?.assists ?? null;
-  const career = Array.isArray(p?.career) ? p.career : (Array.isArray(p?.transfers) ? p.transfers : []);
-  const trophies = Array.isArray(p?.trophies) ? p.trophies : (Array.isArray(p?.achievements) ? p.achievements : []);
+  const p = raw?.data && typeof raw.data === 'object' && !Array.isArray(raw.data) ? raw.data : (raw || {});
+  const stats = p.statistics || p.stats || {};
+  const dob = p.dateOfBirth || p.birthDate || null;
+  const age = p.age ?? (dob ? Math.max(0, Math.floor((Date.now() - new Date(dob).getTime()) / (365.25 * 24 * 3600 * 1000))) : null);
+  const club = p.team?.name || p.club?.name || p.currentTeam?.name || (typeof p.club === 'string' ? p.club : '');
+  const nat = p.nationality?.name || p.country?.name || (typeof p.nationality === 'string' ? p.nationality : '') || (typeof p.country === 'string' ? p.country : '');
+  const pos = p.position?.name || p.position || '';
+  const goals = p.goals ?? stats.goals ?? stats.totalGoals ?? null;
+  const apps = p.appearances ?? p.matches ?? stats.appearances ?? stats.matches ?? null;
+  const assists = p.assists ?? stats.assists ?? null;
+  const career = Array.isArray(p.career) ? p.career : (Array.isArray(p.transfers) ? p.transfers : []);
+  const trophies = Array.isArray(p.trophies) ? p.trophies : (Array.isArray(p.achievements) ? p.achievements : []);
   return {
-    id: p?.id ?? '', name: p?.name || p?.fullName || '', fullName: p?.fullName || '',
-    logo: p?.logo || p?.photo || p?.image || '', nationality: nat, age, position: pos,
-    club, goals, apps, assists, career, trophies, raw: p
+    id: p.id ?? p.playerId ?? '',
+    name: p.name || p.fullName || '',
+    fullName: p.fullName || '',
+    logo: p.logo || p.photo || p.image || '',
+    nationality: nat, age, position: pos, club, goals, apps, assists, career, trophies
   };
 }
 
 async function fetchPlayerById(id) {
   const r = await fetch(`/api/players/${encodeURIComponent(id)}`);
-  const d = await r.json();
+  const d = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(d?.error || d?.message || `HTTP ${r.status}`);
-  let info = pickPlayerFields(d);
+  const info = pickPlayerFields(d);
   if (info.goals == null && info.apps == null && info.assists == null) {
     try {
       const sr = await fetch(`/api/players/${encodeURIComponent(id)}/statistics`);
       if (sr.ok) {
-        const sd = await sr.json();
+        const sd = await sr.json().catch(() => ({}));
         const s = sd?.data && typeof sd.data === 'object' ? sd.data : sd;
         info.goals = s?.goals ?? s?.totalGoals ?? info.goals;
         info.apps = s?.appearances ?? s?.matches ?? info.apps;
@@ -128,7 +141,7 @@ function initPlayersPage() {
     if (!compareList.length) { comparePanel.hidden = true; compareContent.innerHTML = ''; return; }
     comparePanel.hidden = false;
     const cols = compareList.slice(0, 2);
-    const val = v => v === 0 ? 0 : (v || v === false ? v : 'غير متاح');
+    const val = v => (v === 0 ? 0 : (v || v === false ? v : 'غير متاح'));
     compareContent.innerHTML = `<div class="compare-table-wrap"><table class="compare-table"><thead><tr><th>البند</th>${cols.map(p => `<th><a href="player.html?id=${escHtml(p.id)}">${escHtml(p.name)}</a></th>`).join('')}</tr></thead><tbody>
       <tr><td>الجنسية</td>${cols.map(p => `<td>${escHtml(val(p.nationality))}</td>`).join('')}</tr>
       <tr><td>العمر</td>${cols.map(p => `<td>${escHtml(val(p.age))}</td>`).join('')}</tr>
@@ -143,10 +156,10 @@ function initPlayersPage() {
   async function addToCompare(id) {
     if (compareList.some(x => String(x.id) === String(id))) return;
     if (compareList.length >= 2) compareList.shift();
-    const base = latestRows.find(x => String(x.id) === String(id));
+    const base = latestRows.find(x => String(x.id ?? x.playerId ?? '') === String(id));
     try {
       const full = await fetchPlayerById(id);
-      compareList.push({ ...base, ...full, name: full.name || base?.name || 'لاعب' });
+      compareList.push({ ...pickPlayerFields(base), ...full, name: full.name || base?.name || 'لاعب' });
     } catch {
       if (base) compareList.push(pickPlayerFields(base));
     }
@@ -160,9 +173,9 @@ function initPlayersPage() {
     grid.innerHTML = '';
     try {
       const r = await fetch(`/api/players?name=${encodeURIComponent(q)}&limit=24`);
-      const d = await r.json();
+      const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d?.error || d?.message || `HTTP ${r.status}`);
-      const rows = Array.isArray(d) ? d : (Array.isArray(d?.data) ? d.data : []);
+      const rows = extractRows(d);
       latestRows = rows;
       if (!rows.length) { status.textContent = 'لم يتم العثور على لاعبين بهذا الاسم.'; return; }
       status.textContent = `تم العثور على ${rows.length} لاعب`;
@@ -210,7 +223,7 @@ async function initProfile() {
     const p = await fetchPlayerById(id);
     const na = 'غير متاح من API حاليًا';
     const careerHtml = p.career.length
-      ? `<div class="timeline">${p.career.map(c => `<div class="career"><b>${escHtml(c?.team?.name || c?.club?.name || c?.team || c?.[0] || 'نادي')}</b><small>${escHtml(c?.season || c?.period || c?.[1] || '')}</small></div>`).join('')}</div>`
+      ? `<div class="timeline">${p.career.map(c => `<div class="career"><b>${escHtml(c?.team?.name || c?.club?.name || c?.team || (Array.isArray(c) ? c[0] : '') || 'نادي')}</b><small>${escHtml(c?.season || c?.period || (Array.isArray(c) ? c[1] : '') || '')}</small></div>`).join('')}</div>`
       : `<div class="muted">${na}</div>`;
     const trophiesHtml = p.trophies.length
       ? `<div class="chips" style="justify-content:flex-start">${p.trophies.map(t => `<span class="chip">${escHtml(t?.name || t?.league || t || 'بطولة')}</span>`).join('')}</div>`
@@ -246,8 +259,8 @@ function initAI() {
     out.textContent = 'جارٍ البحث في بيانات Highlightly...';
     try {
       const r = await fetch(`/api/players?name=${encodeURIComponent(text)}&limit=3`);
-      const d = await r.json();
-      const rows = Array.isArray(d) ? d : (Array.isArray(d?.data) ? d.data : []);
+      const d = await r.json().catch(() => ({}));
+      const rows = extractRows(d);
       if (!rows.length) { out.textContent = 'لم يتم العثور على لاعب مطابق في Highlightly.'; return; }
       const p = pickPlayerFields(rows[0]);
       out.textContent = `${p.name} — النادي: ${p.club || 'غير متاح'} · المركز: ${p.position || 'غير متاح'} · الجنسية: ${p.nationality || 'غير متاح'} · المعرف: ${p.id}`;
@@ -268,94 +281,94 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 async function initLiveCenter() {
-  const listEl = document.getElementById("live-matches");
+  const listEl = document.getElementById('live-matches');
   if (!listEl) return;
 
-  const dateInput = document.getElementById("live-date");
-  const prevBtn = document.getElementById("prev-day");
-  const nextBtn = document.getElementById("next-day");
-  const todayBtn = document.getElementById("today-btn");
-  const loadBtn = document.getElementById("load-matches");
-  const loadMoreBtn = document.getElementById("load-more-btn");
-  const teamInput = document.getElementById("filter-team");
-  const leagueSelect = document.getElementById("filter-league");
-  const countrySelect = document.getElementById("filter-country");
-  const sortSelect = document.getElementById("sort-matches");
-  const statusEl = document.getElementById("api-status");
-  const errorEl = document.getElementById("live-error");
-  const pulseEl = document.getElementById("auto-pulse");
-  const toggleAutoBtn = document.getElementById("toggle-auto");
+  const dateInput = document.getElementById('live-date');
+  const prevBtn = document.getElementById('prev-day');
+  const nextBtn = document.getElementById('next-day');
+  const todayBtn = document.getElementById('today-btn');
+  const loadBtn = document.getElementById('load-matches');
+  const loadMoreBtn = document.getElementById('load-more-btn');
+  const teamInput = document.getElementById('filter-team');
+  const leagueSelect = document.getElementById('filter-league');
+  const countrySelect = document.getElementById('filter-country');
+  const sortSelect = document.getElementById('sort-matches');
+  const statusEl = document.getElementById('api-status');
+  const errorEl = document.getElementById('live-error');
+  const pulseEl = document.getElementById('auto-pulse');
+  const toggleAutoBtn = document.getElementById('toggle-auto');
 
   const BATCH_SIZE = 18;
   let allMatches = [];
-  let activeTab = "live";
+  let activeTab = 'live';
   let visibleCount = BATCH_SIZE;
   let autoRefreshTimer = null;
   let autoRefreshEnabled = true;
   let isLoading = false;
 
-  const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({
-    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
-  }[c]));
+  const esc = escHtml;
 
   function cairoToday() {
-    return new Intl.DateTimeFormat("en-CA", {
-      timeZone: "Africa/Cairo", year: "numeric", month: "2-digit", day: "2-digit"
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit'
     }).format(new Date());
   }
 
   function shiftDate(isoDate, deltaDays) {
-    const base = isoDate ? new Date(isoDate + "T12:00:00Z") : new Date();
+    const base = isoDate ? new Date(isoDate + 'T12:00:00Z') : new Date();
     base.setUTCDate(base.getUTCDate() + deltaDays);
     return base.toISOString().slice(0, 10);
   }
 
-  dateInput.value = cairoToday();
+  if (dateInput && !dateInput.value) dateInput.value = cairoToday();
 
   function getLeagueName(m) {
-    return String(m?.league?.name || m?.competition?.name || (typeof m?.league === "string" ? m.league : "") || "").trim();
+    return String(m?.league?.name || m?.competition?.name || (typeof m?.league === 'string' ? m.league : '') || '').trim();
   }
+
   function getCountryName(m) {
-    if (typeof m?.country === "string" && m.country.trim()) return m.country.trim();
-    if (typeof m?.country?.name === "string" && m.country.name.trim()) return m.country.name.trim();
-    if (typeof m?.league?.country === "string" && m.league.country.trim()) return m.league.country.trim();
-    if (typeof m?.league?.country?.name === "string" && m.league.country.name.trim()) return m.league.country.name.trim();
-    if (typeof m?.competition?.country?.name === "string" && m.competition.country.name.trim()) return m.competition.country.name.trim();
-    if (typeof m?.countryCode === "string" && m.countryCode.trim()) return m.countryCode.trim();
-    return "";
+    if (typeof m?.country === 'string' && m.country.trim()) return m.country.trim();
+    if (typeof m?.country?.name === 'string' && m.country.name.trim()) return m.country.name.trim();
+    if (typeof m?.league?.country === 'string' && m.league.country.trim()) return m.league.country.trim();
+    if (typeof m?.league?.country?.name === 'string' && m.league.country.name.trim()) return m.league.country.name.trim();
+    if (typeof m?.competition?.country?.name === 'string' && m.competition.country.name.trim()) return m.competition.country.name.trim();
+    if (typeof m?.countryCode === 'string' && m.countryCode.trim()) return m.countryCode.trim();
+    return '';
   }
+
   function getTeamName(teamObj, fallbackStr) {
-    if (typeof teamObj === "string" && teamObj.trim()) return teamObj.trim();
-    if (teamObj && typeof teamObj.name === "string" && teamObj.name.trim()) return teamObj.name.trim();
-    return String(fallbackStr || "").trim();
+    if (typeof teamObj === 'string' && teamObj.trim()) return teamObj.trim();
+    if (teamObj && typeof teamObj.name === 'string' && teamObj.name.trim()) return teamObj.name.trim();
+    return String(fallbackStr || '').trim();
   }
 
   function classifyMatch(m) {
     const st = m?.state || {};
-    const desc = String(st.description || m?.status?.description || m?.status?.short || m?.status || "").trim().toLowerCase();
-    const report = String(st.report || "").trim().toLowerCase();
+    const desc = String(st.description || m?.status?.description || m?.status?.short || m?.status || '').trim().toLowerCase();
+    const report = String(st.report || '').trim().toLowerCase();
     if (
-      report === "live" ||
+      report === 'live' ||
       (st.clock != null && !/finished|ft|aet|pen|ended|full time/.test(desc)) ||
       /^(live|1h|2h|ht|et|bt|p|int|in play|in progress)$/.test(desc) ||
       /1st half|2nd half|half time|extra time|penalties|in play|progress/.test(desc)
-    ) return "live";
+    ) return 'live';
     if (
-      report === "finished" ||
+      report === 'finished' ||
       /^(ft|aet|pen|awd|wo|canc|pst|abd|susp|ended)$/.test(desc) ||
       /finished|full time|ended|after pen|awarded|cancelled|postponed|abandoned|walkover/.test(desc)
-    ) return "finished";
-    return "upcoming";
+    ) return 'finished';
+    return 'upcoming';
   }
 
   function getScore(m) {
     const sc = m?.state?.score?.current ?? m?.score?.current ?? m?.score;
-    if (sc && typeof sc === "object") {
-      const h = sc.home ?? sc.homeTeam ?? "";
-      const a = sc.away ?? sc.awayTeam ?? "";
-      if (h !== "" || a !== "") return `${h} - ${a}`;
+    if (sc && typeof sc === 'object') {
+      const h = sc.home ?? sc.homeTeam ?? '';
+      const a = sc.away ?? sc.awayTeam ?? '';
+      if (h !== '' || a !== '') return `${h} - ${a}`;
     }
-    return sc ?? "vs";
+    return sc ?? 'vs';
   }
 
   function getKickoffTime(m) {
@@ -367,10 +380,10 @@ async function initLiveCenter() {
 
   function formatKickoff(m) {
     const t = getKickoffTime(m);
-    if (!t) return "موعد غير محدد";
+    if (!t) return 'موعد غير محدد';
     try {
-      return new Intl.DateTimeFormat(lang === "ar" ? "ar-EG" : "en-GB", {
-        timeZone: "Africa/Cairo", hour: "2-digit", minute: "2-digit"
+      return new Intl.DateTimeFormat(lang === 'ar' ? 'ar-EG' : 'en-GB', {
+        timeZone: 'Africa/Cairo', hour: '2-digit', minute: '2-digit'
       }).format(new Date(t));
     } catch {
       return new Date(t).toISOString().slice(11, 16);
@@ -382,12 +395,13 @@ async function initLiveCenter() {
     const raw = await r.text();
     let data;
     try { data = JSON.parse(raw); }
-    catch { throw new Error("تعذر الاتصال بواجهة Cloudflare Worker API."); }
+    catch { throw new Error('تعذر الاتصال بواجهة Cloudflare Worker API.'); }
     if (!r.ok) throw new Error(data?.error || data?.message || `HTTP ${r.status}`);
     return data;
   }
 
   function populateFilterOptions() {
+    if (!leagueSelect || !countrySelect) return;
     const leaguesMap = new Map();
     const countriesMap = new Map();
     for (const m of allMatches) {
@@ -401,17 +415,17 @@ async function initLiveCenter() {
     const sortedLeagues = [...leaguesMap.values()].sort((a, b) => a.localeCompare(b));
     const sortedCountries = [...countriesMap.values()].sort((a, b) => a.localeCompare(b));
     leagueSelect.innerHTML = `<option value="">كل البطولات (${sortedLeagues.length})</option>` +
-      sortedLeagues.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join("");
+      sortedLeagues.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join('');
     countrySelect.innerHTML = `<option value="">كل الدول (${sortedCountries.length})</option>` +
-      sortedCountries.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join("");
+      sortedCountries.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join('');
     if (leaguesMap.has(prevLeague.toLowerCase())) leagueSelect.value = leaguesMap.get(prevLeague.toLowerCase());
     if (countriesMap.has(prevCountry.toLowerCase())) countrySelect.value = countriesMap.get(prevCountry.toLowerCase());
   }
 
   function getFilteredMatches() {
-    const q = (teamInput.value || "").trim().toLowerCase();
-    const lg = (leagueSelect.value || "").trim().toLowerCase();
-    const co = (countrySelect.value || "").trim().toLowerCase();
+    const q = (teamInput?.value || '').trim().toLowerCase();
+    const lg = (leagueSelect?.value || '').trim().toLowerCase();
+    const co = (countrySelect?.value || '').trim().toLowerCase();
 
     const bucketed = { live: [], upcoming: [], finished: [] };
     for (const m of allMatches) {
@@ -427,24 +441,24 @@ async function initLiveCenter() {
       bucketed[classifyMatch(m)].push(m);
     }
 
-    document.getElementById("count-live").textContent = bucketed.live.length;
-    document.getElementById("count-upcoming").textContent = bucketed.upcoming.length;
-    document.getElementById("count-finished").textContent = bucketed.finished.length;
-    document.getElementById("count-all").textContent =
-      bucketed.live.length + bucketed.upcoming.length + bucketed.finished.length;
+    const setCount = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+    setCount('count-live', bucketed.live.length);
+    setCount('count-upcoming', bucketed.upcoming.length);
+    setCount('count-finished', bucketed.finished.length);
+    setCount('count-all', bucketed.live.length + bucketed.upcoming.length + bucketed.finished.length);
 
-    let pool = activeTab === "all"
+    let pool = activeTab === 'all'
       ? [...bucketed.live, ...bucketed.upcoming, ...bucketed.finished]
       : (bucketed[activeTab] || []);
 
-    const sortMode = sortSelect.value;
+    const sortMode = sortSelect?.value || 'kickoff-asc';
     pool = [...pool].sort((a, b) => {
-      if (sortMode === "live-first") {
+      if (sortMode === 'live-first') {
         const rank = { live: 0, upcoming: 1, finished: 2 };
         const dr = rank[classifyMatch(a)] - rank[classifyMatch(b)];
         if (dr !== 0) return dr;
       }
-      if (sortMode === "kickoff-desc") return getKickoffTime(b) - getKickoffTime(a);
+      if (sortMode === 'kickoff-desc') return getKickoffTime(b) - getKickoffTime(a);
       return getKickoffTime(a) - getKickoffTime(b);
     });
 
@@ -453,8 +467,8 @@ async function initLiveCenter() {
 
   function openMatchDetails(id) {
     if (!id) return;
-    const baseUrl = window.PLAYR_DETAILS_BASE || "match.html";
-    const sep = baseUrl.includes("?") ? "&" : "?";
+    const baseUrl = window.PLAYR_DETAILS_BASE || 'match.html';
+    const sep = baseUrl.includes('?') ? '&' : '?';
     location.href = `${baseUrl}${sep}id=${encodeURIComponent(id)}`;
   }
 
@@ -462,162 +476,165 @@ async function initLiveCenter() {
     const filtered = getFilteredMatches();
     if (!filtered.length) {
       listEl.innerHTML = `<div class="panel live-empty">لا توجد مباريات مطابقة للفلتر أو القسم المحدد.</div>`;
-      loadMoreBtn.hidden = true;
+      if (loadMoreBtn) loadMoreBtn.hidden = true;
       return;
     }
 
     const slice = filtered.slice(0, visibleCount);
     listEl.innerHTML = slice.map(m => {
-      const id = m.id ?? m.matchId ?? "";
+      const id = m.id ?? m.matchId ?? '';
       const home = m.homeTeam || {};
       const away = m.awayTeam || {};
       const cat = classifyMatch(m);
-      const stateDesc = m?.state?.description || m?.status?.description || (cat === "live" ? "مباشرة" : cat === "finished" ? "انتهت" : "قادمة");
-      const clock = m?.state?.clock != null ? ` · ${esc(m.state.clock)}′` : "";
-      const league = getLeagueName(m) || getCountryName(m) || "مباراة";
-      const badgeCls = cat === "live" ? "is-live" : cat === "finished" ? "is-finished" : "";
+      const stateDesc = m?.state?.description || m?.status?.description || (cat === 'live' ? 'مباشرة' : cat === 'finished' ? 'انتهت' : 'قادمة');
+      const clock = m?.state?.clock != null ? ` · ${esc(m.state.clock)}′` : '';
+      const league = getLeagueName(m) || getCountryName(m) || 'مباراة';
+      const badgeCls = cat === 'live' ? 'is-live' : cat === 'finished' ? 'is-finished' : '';
 
       return `
         <article class="live-match" data-match-id="${esc(id)}" tabindex="0" role="button">
           <div class="live-match-head">
             <span>${esc(league)} · ${esc(formatKickoff(m))}</span>
-            <span class="live-badge ${badgeCls}">${cat === "live" ? "● LIVE" : ""} ${esc(stateDesc)}${clock}</span>
+            <span class="live-badge ${badgeCls}">${cat === 'live' ? '● LIVE' : ''} ${esc(stateDesc)}${clock}</span>
           </div>
           <div class="live-score">
             <div class="live-team">
-              ${home.logo ? `<img src="${esc(home.logo)}" alt="${esc(home.name || "")}" loading="lazy">` : ""}
-              <span>${esc(home.name || "الفريق الأول")}</span>
+              ${home.logo ? `<img src="${esc(home.logo)}" alt="${esc(home.name || '')}" loading="lazy">` : ''}
+              <span>${esc(home.name || 'الفريق الأول')}</span>
             </div>
             <strong>${esc(getScore(m))}</strong>
             <div class="live-team">
-              ${away.logo ? `<img src="${esc(away.logo)}" alt="${esc(away.name || "")}" loading="lazy">` : ""}
-              <span>${esc(away.name || "الفريق الثاني")}</span>
+              ${away.logo ? `<img src="${esc(away.logo)}" alt="${esc(away.name || '')}" loading="lazy">` : ''}
+              <span>${esc(away.name || 'الفريق الثاني')}</span>
             </div>
           </div>
         </article>`;
-    }).join("");
+    }).join('');
 
-    loadMoreBtn.hidden = filtered.length <= visibleCount;
-    loadMoreBtn.textContent = `Load More (${slice.length} / ${filtered.length})`;
+    if (loadMoreBtn) {
+      loadMoreBtn.hidden = filtered.length <= visibleCount;
+      loadMoreBtn.textContent = `Load More (${slice.length} / ${filtered.length})`;
+    }
 
-    listEl.querySelectorAll(".live-match").forEach(cardEl => {
+    listEl.querySelectorAll('.live-match').forEach(cardEl => {
       const open = () => openMatchDetails(cardEl.dataset.matchId);
-      cardEl.addEventListener("click", open);
-      cardEl.addEventListener("keydown", e => {
-        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); }
+      cardEl.addEventListener('click', open);
+      cardEl.addEventListener('keydown', e => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
       });
     });
   }
 
   function showSkeleton() {
     listEl.innerHTML = `<div class="live-skeleton"><div class="skel-card"></div><div class="skel-card"></div><div class="skel-card"></div></div>`;
-    loadMoreBtn.hidden = true;
+    if (loadMoreBtn) loadMoreBtn.hidden = true;
   }
 
   async function loadMatches(silent = false) {
     if (isLoading) return;
     isLoading = true;
-    loadBtn.disabled = true;
-    errorEl.hidden = true;
+    if (loadBtn) loadBtn.disabled = true;
+    if (errorEl) errorEl.hidden = true;
     if (!silent) {
-      statusEl.textContent = "جارٍ تحميل المباريات...";
-      statusEl.className = "api-status";
+      if (statusEl) { statusEl.textContent = 'جارٍ تحميل المباريات...'; statusEl.className = 'api-status'; }
       showSkeleton();
     }
     try {
-      const health = await apiGet("/api/health");
-      if (!health.configured) throw new Error("المتغير السري HIGHLIGHTLY_API_KEY غير مضبوط في Cloudflare Worker.");
+      const health = await apiGet('/api/health');
+      if (!health.configured) throw new Error('المتغير السري HIGHLIGHTLY_API_KEY غير مضبوط في Cloudflare Worker.');
       const qs = new URLSearchParams({
-        date: dateInput.value || cairoToday(),
-        timezone: "Africa/Cairo",
-        limit: "100"
+        date: dateInput?.value || cairoToday(),
+        timezone: 'Africa/Cairo',
+        limit: '100'
       });
       const payload = await apiGet(`/api/matches?${qs.toString()}`);
-      allMatches = Array.isArray(payload?.data) ? payload.data : (Array.isArray(payload) ? payload : []);
+      allMatches = extractRows(payload);
       populateFilterOptions();
       if (!silent) visibleCount = BATCH_SIZE;
       renderMatches();
-      const nowTime = new Date().toLocaleTimeString(lang === "ar" ? "ar-EG" : "en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-      statusEl.textContent = `متصل · ${allMatches.length} مباراة · آخر تحديث ${nowTime}`;
-      statusEl.className = "api-status ok";
+      const nowTime = new Date().toLocaleTimeString(lang === 'ar' ? 'ar-EG' : 'en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      if (statusEl) {
+        statusEl.textContent = `متصل · ${allMatches.length} مباراة · آخر تحديث ${nowTime}`;
+        statusEl.className = 'api-status ok';
+      }
     } catch (err) {
-      statusEl.textContent = "غير متصل";
-      statusEl.className = "api-status bad";
-      errorEl.textContent = err.message;
-      errorEl.hidden = false;
+      if (statusEl) { statusEl.textContent = 'غير متصل'; statusEl.className = 'api-status bad'; }
+      if (errorEl) { errorEl.textContent = err.message; errorEl.hidden = false; }
       if (!silent) listEl.innerHTML = `<div class="panel live-empty">تعذر تحميل المباريات من المصدر.</div>`;
     } finally {
       isLoading = false;
-      loadBtn.disabled = false;
+      if (loadBtn) loadBtn.disabled = false;
     }
   }
 
   function scheduleAutoRefresh() {
     clearInterval(autoRefreshTimer);
-    if (!autoRefreshEnabled) { pulseEl.classList.add("paused"); return; }
-    pulseEl.classList.remove("paused");
+    if (!autoRefreshEnabled) { pulseEl?.classList.add('paused'); return; }
+    pulseEl?.classList.remove('paused');
     autoRefreshTimer = setInterval(() => {
-      if (dateInput.value === cairoToday() && document.visibilityState === "visible") loadMatches(true);
+      if (dateInput?.value === cairoToday() && document.visibilityState === 'visible') loadMatches(true);
     }, 45000);
   }
 
-  prevBtn?.addEventListener("click", () => { dateInput.value = shiftDate(dateInput.value, -1); loadMatches(false); });
-  nextBtn?.addEventListener("click", () => { dateInput.value = shiftDate(dateInput.value, 1); loadMatches(false); });
-  todayBtn?.addEventListener("click", () => { dateInput.value = cairoToday(); loadMatches(false); });
-  loadBtn?.addEventListener("click", () => loadMatches(false));
-  dateInput?.addEventListener("change", () => loadMatches(false));
-  loadMoreBtn?.addEventListener("click", () => { visibleCount += BATCH_SIZE; renderMatches(); });
+  prevBtn?.addEventListener('click', () => { dateInput.value = shiftDate(dateInput.value, -1); loadMatches(false); });
+  nextBtn?.addEventListener('click', () => { dateInput.value = shiftDate(dateInput.value, 1); loadMatches(false); });
+  todayBtn?.addEventListener('click', () => { dateInput.value = cairoToday(); loadMatches(false); });
+  loadBtn?.addEventListener('click', () => loadMatches(false));
+  dateInput?.addEventListener('change', () => loadMatches(false));
+  loadMoreBtn?.addEventListener('click', () => { visibleCount += BATCH_SIZE; renderMatches(); });
 
   [teamInput, leagueSelect, countrySelect, sortSelect].forEach(el => {
-    el?.addEventListener("input", () => { visibleCount = BATCH_SIZE; renderMatches(); });
-    el?.addEventListener("change", () => { visibleCount = BATCH_SIZE; renderMatches(); });
+    el?.addEventListener('input', () => { visibleCount = BATCH_SIZE; renderMatches(); });
+    el?.addEventListener('change', () => { visibleCount = BATCH_SIZE; renderMatches(); });
   });
 
-  document.querySelectorAll(".live-tab").forEach(tabBtn => {
-    tabBtn.addEventListener("click", () => {
-      document.querySelectorAll(".live-tab").forEach(b => b.classList.remove("active"));
-      tabBtn.classList.add("active");
-      activeTab = tabBtn.dataset.tab;
+  document.querySelectorAll('.live-tab').forEach(tabBtn => {
+    tabBtn.addEventListener('click', () => {
+      document.querySelectorAll('.live-tab').forEach(b => b.classList.remove('active'));
+      tabBtn.classList.add('active');
+      activeTab = tabBtn.dataset.tab || 'live';
       visibleCount = BATCH_SIZE;
       renderMatches();
     });
   });
 
-  toggleAutoBtn?.addEventListener("click", () => {
+  toggleAutoBtn?.addEventListener('click', () => {
     autoRefreshEnabled = !autoRefreshEnabled;
-    toggleAutoBtn.textContent = autoRefreshEnabled ? "تحديث تلقائي: مفعل" : "تحديث تلقائي: متوقف";
+    toggleAutoBtn.textContent = autoRefreshEnabled ? 'تحديث تلقائي: مفعل' : 'تحديث تلقائي: متوقف';
     scheduleAutoRefresh();
   });
 
-  const pInput = document.getElementById("playerName");
-  const pBtn = document.getElementById("searchPlayer");
-  const pStatus = document.getElementById("player-status");
-  const pGrid = document.getElementById("players-search-grid");
+  const pInput = document.getElementById('playerName');
+  const pBtn = document.getElementById('searchPlayer');
+  const pStatus = document.getElementById('player-status');
+  const pGrid = document.getElementById('players-search-grid');
   async function runPlayerSearch() {
-    const q = (pInput?.value || "").trim();
+    const q = (pInput?.value || '').trim();
     if (!q || !pGrid) return;
-    pStatus.textContent = "جارٍ البحث عن اللاعبين...";
-    pGrid.innerHTML = "";
+    if (pStatus) pStatus.textContent = 'جارٍ البحث عن اللاعبين...';
+    pGrid.innerHTML = '';
     try {
       const res = await apiGet(`/api/players?name=${encodeURIComponent(q)}&limit=10`);
-      const rows = Array.isArray(res?.data) ? res.data : (Array.isArray(res) ? res : []);
-      if (!rows.length) { pStatus.textContent = "لم يتم العثور على لاعبين."; return; }
-      pStatus.textContent = `تم العثور على ${rows.length} لاعب`;
-      pGrid.innerHTML = rows.map(p => `
-        <article class="panel" style="margin:0;padding:18px">
-          ${p.logo ? `<img src="${esc(p.logo)}" alt="" style="width:56px;height:56px;object-fit:contain" loading="lazy">` : ""}
-          <h3 style="margin:8px 0 4px"><a href="player.html?id=${esc(p.id)}">${esc(p.name || "لاعب")}</a></h3>
-          <div class="muted">${esc(p.fullName || "")}</div>
-        </article>`).join("");
+      const rows = extractRows(res);
+      if (!rows.length) { if (pStatus) pStatus.textContent = 'لم يتم العثور على لاعبين.'; return; }
+      if (pStatus) pStatus.textContent = `تم العثور على ${rows.length} لاعب`;
+      pGrid.innerHTML = rows.map(raw => {
+        const p = pickPlayerFields(raw);
+        return `<article class="panel" style="margin:0;padding:18px">
+          ${p.logo ? `<img src="${esc(p.logo)}" alt="" style="width:56px;height:56px;object-fit:contain" loading="lazy">` : ''}
+          <h3 style="margin:8px 0 4px"><a href="player.html?id=${esc(p.id)}">${esc(p.name || 'لاعب')}</a></h3>
+          <div class="muted">${esc(p.fullName || '')}</div>
+        </article>`;
+      }).join('');
     } catch (e) {
-      pStatus.textContent = `تعذر البحث: ${e.message}`;
+      if (pStatus) pStatus.textContent = `تعذر البحث: ${e.message}`;
     }
   }
-  pBtn?.addEventListener("click", runPlayerSearch);
-  pInput?.addEventListener("keydown", e => { if (e.key === "Enter") runPlayerSearch(); });
+  pBtn?.addEventListener('click', runPlayerSearch);
+  pInput?.addEventListener('keydown', e => { if (e.key === 'Enter') runPlayerSearch(); });
 
   loadMatches(false);
   scheduleAutoRefresh();
 }
 
-document.addEventListener("DOMContentLoaded", initLiveCenter);
+document.addEventListener('DOMContentLoaded', initLiveCenter);
