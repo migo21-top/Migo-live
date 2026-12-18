@@ -78,13 +78,40 @@
     } finally { if (seq === requestSeq) $('load-matches').disabled = false; }
   }
   function pitch(teamObj, side, matchId) {
-    const rowsGrid = Array.isArray(teamObj?.initialLineup) ? teamObj.initialLineup : [];
-    const validRows = rowsGrid.map(r => Array.isArray(r) ? r : [r]).filter(r => r.length);
-    const players = validRows.flat();
+    const sourceRows = Array.isArray(teamObj?.initialLineup) ? teamObj.initialLineup : [];
+    const originalRows = sourceRows.map(r => Array.isArray(r) ? r : [r]).filter(r => r.length);
+    const players = originalRows.flat().filter(Boolean);
     if (!players.length) return `<div class="lineup-box"><h4>${esc(teamName(teamObj))}</h4><p class="muted">التشكيلة غير متاحة لهذه المباراة حتى الآن.</p></div>`;
+    const positionText = p => {
+      const raw = p?.position ?? p?.position_name ?? p?.positionName ?? p?.role ?? p?.type ?? p?.position?.name ?? '';
+      if (typeof raw === 'object') return String(raw?.name || raw?.label || raw?.short_name || '');
+      return String(raw).toLowerCase();
+    };
+    const groupOf = p => {
+      const raw = positionText(p);
+      const id = Number(p?.position_id ?? p?.positionId ?? (typeof p?.position === 'number' ? p.position : NaN));
+      if (/goal.?keeper|keeper|\bgk\b|حارس/.test(raw) || id === 1) return 'gk';
+      if (/defen|back|centre.?back|center.?back|full.?back|\b(cb|lb|rb|lwb|rwb)\b|دفاع|ظهير|قلب/.test(raw) || id === 2) return 'def';
+      if (/midfield|\b(dm|cm|am|lm|rm)\b|وسط|ارتكاز/.test(raw) || id === 3) return 'mid';
+      if (/forward|striker|attacker|winger|\b(st|cf|lw|rw)\b|هجوم|مهاجم/.test(raw) || id === 4) return 'att';
+      return '';
+    };
+    const groups = { gk: [], def: [], mid: [], att: [], unknown: [] };
+    players.forEach(p => groups[groupOf(p) || 'unknown'].push(p));
+    // Keep the provider's line grouping for players whose position metadata is absent.
+    // Explicit positions always take precedence, so a goalkeeper cannot drift into another line.
+    if (groups.unknown.length) {
+      const fallback = originalRows.map(row => row.filter(p => !groupOf(p))).filter(row => row.length);
+      if (!groups.gk.length && fallback.length) groups.gk.push(...fallback.pop().slice(0, 1));
+      const rest = fallback.flat();
+      const target = [groups.def, groups.mid, groups.att];
+      rest.forEach((p, i) => target[Math.min(2, Math.floor(i * 3 / Math.max(rest.length, 1)))].push(p));
+    }
+    // Display order is top-to-bottom: attack, midfield, defence, goalkeeper.
+    const orderedRows = [groups.att, groups.mid, groups.def, groups.gk].filter(row => row.length);
     const confirmation = teamObj.confirmed ? 'تشكيل مؤكد' : `تشكيل متوقع${teamObj.lineupType ? ` · ${esc(teamObj.lineupType)}` : ''}`;
     const playerCard = p => `<a class="pitch-player" title="${esc(p.name)}" href="player.html?id=${encodeURIComponent(p.id || '')}&matchId=${encodeURIComponent(matchId)}"><span class="shirt-number">${esc(p.number ?? '—')}</span><span class="pitch-player-name">${esc(p.name || 'لاعب')}</span>${p.is_captain ? '<small class="captain-tag">C</small>' : ''}</a>`;
-    return `<div class="lineup-box"><div class="pitch-heading"><b>${esc(teamName(teamObj))}</b><span>${esc(teamObj.formation || 'التشكيل الأساسي')} · ${confirmation}</span></div><div class="football-pitch ${side === 'away' ? 'pitch-away' : ''}"><div class="pitch-half"></div><div class="pitch-circle"></div>${validRows.map(row => `<div class="pitch-row">${row.map(playerCard).join('')}</div>`).join('')}</div><div class="bench-list"><b>البدلاء</b>${(teamObj.substitutes || []).length ? (teamObj.substitutes || []).map(p => `<span><a href="player.html?id=${encodeURIComponent(p.id || '')}&matchId=${encodeURIComponent(matchId)}">${esc(p.number ?? '—')} · ${esc(p.name)}</a></span>`).join('') : 'غير متاح'}</div></div>`;
+    return `<div class="lineup-box"><div class="pitch-heading"><b>${esc(teamName(teamObj))}</b><span>${esc(teamObj.formation || 'التشكيل الأساسي')} · ${confirmation}</span></div><div class="football-pitch"><div class="pitch-half"></div><div class="pitch-circle"></div>${orderedRows.map((row, i) => `<div class="pitch-row pitch-row-${['attack','midfield','defence','goalkeeper'][i]}">${row.map(playerCard).join('')}</div>`).join('')}</div><div class="bench-list"><b>البدلاء</b>${(teamObj.substitutes || []).length ? (teamObj.substitutes || []).map(p => `<span><a href="player.html?id=${encodeURIComponent(p.id || '')}&matchId=${encodeURIComponent(matchId)}">${esc(p.number ?? '—')} · ${esc(p.name)}</a></span>`).join('') : 'غير متاح'}</div></div>`;
   }
   function detailFacts(item, fallback) {
     const facts = [['موعد المباراة', item.date ? new Intl.DateTimeFormat('ar-EG', { dateStyle: 'full', timeStyle: 'short', timeZone: 'Africa/Cairo' }).format(new Date(item.date)) : null], ['الملعب', item.venue?.name || item.stadium], ['الحكم', typeof item.referee === 'string' ? item.referee : item.referee?.name], ['الجولة', item.round || item.round_name], ['الموسم', item.season]];
