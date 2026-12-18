@@ -103,7 +103,7 @@ function matchShape(m, catalogue = []) {
   };
 }
 function playerLink(p) {
-  return { id: p?.id || p?.player_id || null, name: p?.name || 'لاعب', image_url: p?.image_url || null, number: p?.shirt_number ?? null, position_id: p?.position_id ?? null };
+  return { id: p?.id || p?.player_id || null, name: p?.name || p?.full_name || 'لاعب', image_url: p?.image_url || null, number: p?.shirt_number ?? p?.number ?? null, position_id: p?.position_id ?? null };
 }
 function lineupSide(side, team) {
   if (!side) return null;
@@ -210,28 +210,27 @@ export default {
         const query = normalize(url.searchParams.get('search'));
         if (query.length < 2) return json({ data: [], meta: { note: 'اكتب حرفين على الأقل.' } });
         const catalogue = supportedLeagues(await getCatalogue(key, ctx));
-        // The catalogue's seasons field is authoritative. Also request the
-        // default season (PitchAPI documents it as latest season with data),
-        // because its season metadata has varied between API versions.
+        // PitchAPI defaults to the current season. Only request the two seasons
+        // the Free plan can read; older catalogue entries cause 403s and waste
+        // rate-limit budget. The default request is retained as a fallback.
         const seasonJobs = catalogue.flatMap(league => {
-          const raw = [
-            ...(Array.isArray(league.seasons) ? league.seasons : league.seasons ? [league.seasons] : []),
-            league.current_season, league.season, league.currentSeason,
-            league.season_name, league.season_year, league.year
-          ].filter(x => x != null);
+          const raw = Array.isArray(league.seasons) ? league.seasons : (league.seasons ? [league.seasons] : []);
           const seasons = [...new Set(raw.map(x => {
             if (typeof x === 'string' || typeof x === 'number') return String(x);
-            return x?.name || x?.season || x?.label || x?.year || x?.season_id || x?.id || x?.value || '';
-          }).map(x => String(x).trim()).filter(Boolean))];
-          const jobs = seasons.map(season => ({ league, season }));
-          jobs.push({ league, season: '' }); // no season = provider's latest season with data
-          return jobs;
+            return x?.season || x?.name || x?.label || x?.year || x?.value || '';
+          }).map(x => String(x).trim()).filter(Boolean))].slice(0, 2);
+          return [...seasons.map(season => ({ league, season })), { league, season: '' }];
         });
-        const settled = await Promise.allSettled(seasonJobs.map(async ({ league, season }) => {
-          const suffix = season ? `?season=${encodeURIComponent(season)}&status=all` : '?status=all';
-          const body = await upstream(`/leagues/${league.id}/matches${suffix}`, key, ctx, 21600);
-          return arr(unwrap(body)).map(m => ({ match: m, league, season: season || 'latest' }));
-        }));
+        const settled = [];
+        // Keep concurrency modest: first search may touch every competition.
+        for (let i = 0; i < seasonJobs.length; i += 8) {
+          const batch = await Promise.allSettled(seasonJobs.slice(i, i + 8).map(async ({ league, season }) => {
+            const suffix = season ? `?season=${encodeURIComponent(season)}&status=all` : '?status=all';
+            const body = await upstream(`/leagues/${league.id}/matches${suffix}`, key, ctx, 21600);
+            return arr(unwrap(body)).map(m => ({ match: m, league, season: season || 'current' }));
+          }));
+          settled.push(...batch);
+        }
         const teams = new Map();
         let successfulSeasonLists = 0, failedSeasonLists = 0;
         for (const result of settled) {
@@ -248,7 +247,7 @@ export default {
           }
         }
         const data = [...teams.values()].sort((a,b) => a.name.localeCompare(b.name));
-        return json({ data, meta: { competitionsScanned: catalogue.length, seasonListsScanned: successfulSeasonLists, seasonListsFailed: failedSeasonLists, seasonListsTotal: seasonJobs.length, note: 'البحث في مواسم كل البطولات المتاحة، مع تجربة أحدث موسم تلقائيًا؛ وليس في مباريات اليوم فقط.' } });
+        return json({ data, meta: { competitionsScanned: catalogue.length, seasonListsScanned: successfulSeasonLists, seasonListsFailed: failedSeasonLists, seasonListsTotal: seasonJobs.length, note: 'بحث في آخر موسمين المتاحين لكل بطولة؛ وليس في مباريات اليوم فقط.' } });
       }
 
       if (url.pathname === '/api/leagues' || url.pathname === '/api/countries') {
@@ -319,6 +318,11 @@ export default {
           homeConfirmed: !!data.home?.confirmed, awayConfirmed: !!data.away?.confirmed,
           homeTeamRef: teamRef(data.home_team), awayTeamRef: teamRef(data.away_team)
         } });
+      }
+      if ((match = url.pathname.match(/^\/api\/matches\/(m_[A-Za-z0-9]{6})\/players\/(p_[A-Za-z0-9]{6})$/))) {
+        const [, matchId, playerId] = match;
+        const body = await upstream(`/matches/${matchId}/players/${playerId}`, key, ctx, 300);
+        return json({ data: unwrap(body) });
       }
       if ((match = url.pathname.match(/^\/api\/players\/([^/]+)$/))) {
         const id = match[1]; if (!isId(id, 'p')) return json({ error: 'معرّف اللاعب غير صحيح.' }, 400);

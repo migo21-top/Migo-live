@@ -79,64 +79,69 @@
   }
   function pitch(teamObj, side, matchId) {
     const sourceRows = Array.isArray(teamObj?.initialLineup) ? teamObj.initialLineup : [];
-    const players = sourceRows.flatMap(r => Array.isArray(r) ? r : [r]).filter(Boolean);
+    const rows = sourceRows.map(r => Array.isArray(r) ? r : [r]).filter(r => r.length);
+    const players = rows.flat();
     if (!players.length) return `<div class="lineup-box"><h4>${esc(teamName(teamObj))}</h4><p class="muted">التشكيلة غير متاحة لهذه المباراة حتى الآن.</p></div>`;
 
-    // PitchAPI starter position_id is a grid slot, never a role code.
-    // Use the one-player end row as goalkeeper, then read the remaining
-    // coordinate rows from the defensive end toward the attacking end.
+    // The API's starter position_id is a formation-grid slot, not a role.
+    // Trust coordinate rows produced by the Worker and classify only the
+    // two outer lines as keeper/attack; combine all central lines as midfield.
     const formation = String(teamObj.formation || '').split('-').map(Number).filter(n => Number.isInteger(n) && n > 0);
-    const coords = players.filter(p => p.pitch_y !== null && p.pitch_y !== undefined && Number.isFinite(Number(p.pitch_y)) && Number(p.pitch_y) >= 0 && Number(p.pitch_y) <= 1);
-    let keeper = [], outfieldRows = [];
-    if (coords.length >= Math.max(7, Math.floor(players.length * 0.7))) {
-      const sorted = [...coords].sort((a,b) => Number(a.pitch_y) - Number(b.pitch_y));
+    let orderedRows = rows;
+    if (players.every(p => Number.isFinite(Number(p.pitch_y)) && Number(p.pitch_y) >= 0 && Number(p.pitch_y) <= 1)) {
+      const byY = [...players].sort((a,b) => Number(a.pitch_y) - Number(b.pitch_y));
       const clusters = [];
-      for (const player of sorted) {
-        const y = Number(player.pitch_y);
-        let row = clusters.find(r => Math.abs(r.center-y) <= 0.045);
-        if (!row) { row = { center:y, players:[] }; clusters.push(row); }
-        row.players.push(player);
-        row.center = row.players.reduce((n,p) => n + Number(p.pitch_y), 0) / row.players.length;
+      for (const p of byY) {
+        const y = Number(p.pitch_y);
+        let cluster = clusters.find(r => Math.abs(r.center-y) <= 0.12);
+        if (!cluster) { cluster = { center:y, players:[] }; clusters.push(cluster); }
+        cluster.players.push(p);
+        cluster.center = cluster.players.reduce((sum,x)=>sum+Number(x.pitch_y),0)/cluster.players.length;
       }
-      const fits = rows => formation.length === rows.length && rows.every((r,i) => r.players.length === formation[i]);
-      const lowEnd = clusters[0], highEnd = clusters[clusters.length-1];
-      let keeperAt = -1;
-      if (lowEnd?.players.length === 1 && fits(clusters.slice(1))) keeperAt = 0;
-      else if (highEnd?.players.length === 1 && fits(clusters.slice(0,-1))) keeperAt = clusters.length-1;
-      else if (lowEnd?.players.length === 1 && clusters.length === formation.length+1) keeperAt = 0;
-      else if (highEnd?.players.length === 1 && clusters.length === formation.length+1) keeperAt = clusters.length-1;
-      if (keeperAt >= 0) {
-        keeper = clusters[keeperAt].players;
-        // If keeper is at the low-y end, defense is the next higher-y row.
-        // If at the high-y end, defense is the next lower-y row.
-        outfieldRows = clusters.filter((_,i)=>i!==keeperAt)
-          .sort((a,b)=> keeperAt===0 ? a.center-b.center : b.center-a.center)
-          .map(r=>r.players);
-      }
+      const counts = clusters.map(r=>r.players.length);
+      const expected = formation.length ? [1, ...formation] : [];
+      const reverseExpected = formation.length ? [...formation, 1] : [];
+      const matches = (a,b) => a.length===b.length && a.every((n,i)=>n===b[i]);
+      if (matches(counts, expected)) orderedRows = clusters.map(r=>r.players);
+      else if (matches(counts, reverseExpected)) orderedRows = [...clusters].reverse().map(r=>r.players);
+      else orderedRows = clusters.map(r=>r.players);
     }
-    if (!keeper.length) {
-      // Do not guess a goalkeeper from array order. Position labels are not
-      // reliable for starters; show the provider's row order as unclassified.
-      const rows = sourceRows.map(r=>Array.isArray(r)?r:[r]).filter(r=>r.length);
-      const flatRows = rows.length > 1 ? rows : [players];
-      const first = flatRows[0] || [];
-      if (first.length === 1 && players.length > 1) {
-        keeper = first;
-        outfieldRows = flatRows.slice(1);
+
+    let keeper = [], defence = [], midfield = [], attack = [];
+    if (orderedRows.length >= 3 && orderedRows[0].length === 1) {
+      keeper = orderedRows[0];
+      const field = orderedRows.slice(1);
+      if (field.length >= 3) {
+        defence = field[0];
+        attack = field[field.length - 1];
+        midfield = field.slice(1, -1).flat();
       } else {
-        keeper = [];
-        outfieldRows = flatRows;
+        // A short/partial lineup: avoid inventing roles for the missing lines.
+        defence = field[0] || [];
+        midfield = field.slice(1).flat();
       }
+    } else if (orderedRows.length >= 3 && orderedRows[orderedRows.length-1].length === 1) {
+      keeper = orderedRows[orderedRows.length-1];
+      const field = orderedRows.slice(0,-1).reverse();
+      defence = field[0] || [];
+      attack = field[field.length-1] || [];
+      midfield = field.slice(1,-1).flat();
+    } else {
+      // No reliable keeper row in provider data: do not mislabel a striker.
+      // Show all players in their coordinate order under a neutral heading.
+      midfield = orderedRows.flat();
     }
-    const labels = ['الدفاع','الوسط','الهجوم','خط إضافي'];
+    const numberName = p => `<li><span class="lineup-number">${esc(p.number ?? '—')}</span><span>${esc(p.name || 'لاعب')}</span></li>`;
     const sections = [
-      ...(keeper.length ? [{ title:'حارس المرمى', players:keeper }] : [{ title:'الحارس غير محدد من بيانات المصدر', players:[] }]),
-      ...outfieldRows.map((row,i)=>({ title: labels[Math.min(i,labels.length-1)], players:row }))
+      {title:'حراسة المرمى',players:keeper},
+      {title:'الدفاع',players:defence},
+      {title:'الوسط',players:midfield},
+      {title:'الهجوم',players:attack}
     ];
-    const numberName = p => `<li><span class="lineup-number">${esc(p.number ?? '—')}</span><span>${esc(p.name || 'لاعب')}</span>${p.is_captain ? '<small class="captain-tag">C</small>' : ''}</li>`;
     const confirmation = teamObj.confirmed ? 'تشكيل مؤكد' : `تشكيل متوقع${teamObj.lineupType ? ` · ${esc(teamObj.lineupType)}` : ''}`;
-    return `<div class="lineup-box lineup-simple"><div class="pitch-heading"><b>${esc(teamName(teamObj))}</b><span>${esc(teamObj.formation || 'التشكيل الأساسي')} · ${confirmation}</span></div>${sections.filter(x=>x.players.length).map(section=>`<section class="lineup-list-section"><h4>${section.title}</h4><ol>${section.players.map(numberName).join('')}</ol></section>`).join('')}<div class="bench-list"><b>البدلاء</b>${(teamObj.substitutes || []).length ? (teamObj.substitutes || []).map(p => `<span>${esc(p.number ?? '—')} · ${esc(p.name)}</span>`).join('') : 'غير متاح'}</div></div>`;
+    return `<div class="lineup-box lineup-simple"><div class="pitch-heading"><b>${esc(teamName(teamObj))}</b><span>${esc(teamObj.formation || 'التشكيل الأساسي')} · ${confirmation}</span></div>${sections.filter(x=>x.players.length).map(section=>`<section class="lineup-list-section"><h4>${section.title}</h4><ol>${section.players.map(numberName).join('')}</ol></section>`).join('')}${!keeper.length ? '<p class="muted">بيانات المصدر لا تحدد صف الحارس بوضوح؛ لم يتم تخمينه.</p>' : ''}<div class="bench-list"><b>البدلاء</b>${(teamObj.substitutes || []).length ? (teamObj.substitutes || []).map(p => `<span>${esc(p.number ?? '—')} · ${esc(p.name)}</span>`).join('') : 'غير متاح'}</div></div>`;
   }
+
   function detailFacts(item, fallback) {
     const facts = [['موعد المباراة', item.date ? new Intl.DateTimeFormat('ar-EG', { dateStyle: 'full', timeStyle: 'short', timeZone: 'Africa/Cairo' }).format(new Date(item.date)) : null], ['الملعب', item.venue?.name || item.stadium], ['الحكم', typeof item.referee === 'string' ? item.referee : item.referee?.name], ['الجولة', item.round || item.round_name], ['الموسم', item.season]];
     return `<div class="match-facts">${facts.filter(x => x[1] !== undefined && x[1] !== null && x[1] !== '').map(([k, v]) => `<div><small>${k}</small><b>${esc(v)}</b></div>`).join('') || '<p class="muted">تفاصيل إضافية غير متاحة لهذه المباراة.</p>'}</div>`;
