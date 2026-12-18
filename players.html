@@ -1,2 +1,59 @@
-<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PLAYR — Football Intelligence</title><link rel="stylesheet" href="style.css"><script defer src="app.js"></script></head><body><div class="wrap"><header class="top"><a class="brand" href="index.html">PLAYR<span>.</span></a><nav class="nav"><a href="index.html" data-t="home">الرئيسية</a><a href="players.html" data-t="players">اللاعبون</a><a href="ai.html" data-t="ai">المساعد الذكي</a><button class="btn" onclick="toggleLang()" data-lang>English</button><a href="live.html">المباريات</a></nav></header>
-<main><h1 class="page-title" data-t="playersTitle"></h1><p class="page-sub" data-t="playersSub"></p><div class="search" style="max-width:none;margin:0 0 22px"><input id="search" data-ph="search" placeholder="ابحث باسم اللاعب..."></div><div class="grid" id="players-grid"></div><div class="empty" id="empty" data-t="empty"></div><div class="notice" data-t="notice"></div></main><footer class="footer" data-t="foot">PLAYR نسخة محلية تجريبية — الأرقام والسير المعروضة أمثلة وليست بيانات مباشرة أو موثقة.</footer></div></body></html>
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PLAYR — اللاعبون</title><link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+<header class="top">
+<a class="brand" href="index.html">PLAYR<span>.</span></a>
+<nav class="nav"><a href="index.html">الرئيسية</a><a href="players.html">اللاعبون</a><a href="live.html">المباريات</a><a href="ai.html">المساعد الذكي</a></nav>
+</header>
+<main>
+<section class="hero">
+<div class="eyebrow">PLAYER DATABASE</div>
+<h1>اكتشف <span style="color:var(--green)">اللاعبين</span></h1>
+<p>ابحث في قاعدة بيانات اللاعبين المتصلة بـ Highlightly.</p>
+<div class="search">
+<input id="search" placeholder="اكتب اسم اللاعب بالإنجليزية أو العربية">
+<button class="btn primary" id="searchBtn">بحث</button>
+</div>
+<p id="status" class="muted">اكتب اسم لاعب للبحث.</p>
+</section>
+<div class="grid" id="players-grid"></div>
+</main>
+<footer class="footer">PLAYR — بيانات اللاعبين من Highlightly.</footer>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let timer;
+async function searchPlayers(){
+  const name = $('search').value.trim();
+  if (!name) { $('status').textContent='اكتب اسم اللاعب أولاً.'; $('players-grid').innerHTML=''; return; }
+  $('status').textContent='جارٍ البحث عن اللاعبين...';
+  $('players-grid').innerHTML='';
+  try {
+    const response = await fetch('/api/players?name='+encodeURIComponent(name)+'&limit=20');
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.message || result.error || ('HTTP '+response.status));
+    const rows = Array.isArray(result) ? result : (result.data || []);
+    if (!rows.length) { $('status').textContent='لم يتم العثور على لاعب بهذا الاسم. جرّب كتابة الاسم بالإنجليزية.'; return; }
+    $('status').textContent=`تم العثور على ${rows.length} لاعب`;
+    $('players-grid').innerHTML = rows.map(p => `
+      <article class="card" style="padding:20px">
+        ${p.logo ? `<img src="${esc(p.logo)}" alt="" style="width:64px;height:64px;object-fit:contain" loading="lazy">` : ''}
+        <h3>${esc(p.name || 'لاعب')}</h3>
+        <div class="muted">${esc(p.fullName || '')}</div>
+        <div class="muted" style="margin-top:8px">رقم اللاعب: ${esc(p.id)}</div>
+      </article>`).join('');
+  } catch (error) {
+    $('status').textContent='تعذر تحميل اللاعبين: '+error.message;
+  }
+}
+$('searchBtn').addEventListener('click', searchPlayers);
+$('search').addEventListener('keydown', e => { if(e.key==='Enter') searchPlayers(); });
+$('search').addEventListener('input', () => { clearTimeout(timer); timer=setTimeout(() => { if($('search').value.trim().length>=3) searchPlayers(); }, 500); });
+</script>
+</body></html>
