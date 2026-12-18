@@ -196,9 +196,12 @@ async function initLiveCenter() {
     return pool;
   }
 
-  function renderMatches() {
-    const MATCH_DETAILS_URL = window.PLAYR_DETAILS_BASE || "match.html";
-location.href = `${MATCH_DETAILS_URL}?id=${encodeURIComponent(id)}`;
+  function openMatchDetails(id) {
+  if (!id) return;
+  const MATCH_DETAILS_URL = window.PLAYR_DETAILS_BASE || "match.html";
+  const sep = MATCH_DETAILS_URL.includes("?") ? "&" : "?";
+  location.href = `${MATCH_DETAILS_URL}${sep}id=${encodeURIComponent(id)}`;
+}
 
 
     const slice = filtered.slice(0, visibleCount);
