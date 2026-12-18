@@ -21,3 +21,10 @@ Important:
 - No API key is included in this archive.
 - API plan coverage and actual availability can vary by account and match/player. Missing source data is displayed as unavailable rather than fabricated.
 - After deployment, test /api/health, /api/leagues, /api/countries, /api/matches?date=YYYY-MM-DD&timezone=Africa/Cairo&limit=100, and a known player search.
+
+PLAYR FINAL FIX PATCH (2026-12-18)
+- Player career statistics now read Highlightly's perCompetition list (or perClub only as a fallback), never both. Totals are explicitly scoped to the seasons/competitions returned by the API, so they are not presented as guaranteed official all-time career records.
+- Match details now use the documented /matches/{id} detail payload for events, team statistics, venue, referee, forecast and round where covered.
+- Lineups are rendered as a pitch view using Highlightly's formation and 2D initialLineup rows, with substitutes listed below each pitch.
+- Added a cached /api/teams/{id} fallback to retrieve missing team crests where Highlightly has a team logo available.
+- Player and team images use graceful placeholders if Highlightly returns an empty/missing image URL. No fabricated stats or photos are inserted.

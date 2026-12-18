@@ -279,3 +279,24 @@ main{min-height:calc(100vh - 150px)}
 @media(max-width:760px){.live-filters-row{grid-template-columns:1fr 1fr}.profile-facts{grid-template-columns:1fr 1fr}.player-profile{padding:16px}.live-date-row>*{flex:1 1 42%}.live-date-row input{min-width:100%}}
 @media(max-width:420px){.live-filters-row,.profile-facts{grid-template-columns:1fr}.live-tabs{width:100%}.live-tabs .live-tab{flex:1 1 auto}}
 .stats-team-block{padding:8px 0}.stats-team-block+.stats-team-block{border-top:1px solid var(--line)}
+
+/* PLAYR match detail: tactical pitch and match metadata */
+.match-facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:12px}
+.match-facts>div{padding:12px;border:1px solid var(--line);border-radius:12px;background:rgba(18,30,49,.7);display:flex;flex-direction:column;gap:5px;min-width:0}
+.match-facts small{color:var(--muted);font-size:12px}.match-facts b{font-size:14px;overflow-wrap:anywhere}
+.lineups-pitches{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.pitch-heading{display:flex;justify-content:space-between;gap:8px;align-items:center;margin-bottom:10px}
+.football-pitch{position:relative;overflow:hidden;min-height:430px;border:2px solid rgba(255,255,255,.42);border-radius:14px;padding:22px 10px;background:repeating-linear-gradient(0deg,#17633f 0,#17633f 54px,#1a7048 54px,#1a7048 108px);display:flex;flex-direction:column;justify-content:space-around;gap:14px}
+.football-pitch:before{content:"";position:absolute;inset:50% 0 auto;border-top:2px solid rgba(255,255,255,.38)}
+.pitch-half{position:absolute;width:118px;height:58px;border:2px solid rgba(255,255,255,.38);border-bottom:0;border-radius:65px 65px 0 0;top:0;left:50%;transform:translateX(-50%)}
+.pitch-circle{position:absolute;width:90px;height:90px;border:2px solid rgba(255,255,255,.38);border-radius:50%;top:50%;left:50%;transform:translate(-50%,-50%)}
+.pitch-row{position:relative;z-index:1;display:flex;justify-content:space-evenly;align-items:center;gap:5px}
+.pitch-player{display:flex;flex-direction:column;align-items:center;gap:4px;max-width:76px;min-width:0;text-align:center}
+.shirt-number{width:29px;height:29px;border-radius:50%;display:grid;place-items:center;background:#f4f7fb;color:#142033;border:2px solid #d9e6ee;font-weight:800;font-size:12px;box-shadow:0 2px 6px #0005}
+.pitch-player-name{font-size:10px;line-height:1.25;color:#fff;text-shadow:0 1px 3px #000;font-weight:700;overflow-wrap:anywhere}
+.pitch-away{transform:rotate(180deg)}.pitch-away .pitch-player{transform:rotate(180deg)}
+.bench-list{display:flex;flex-wrap:wrap;gap:7px;margin-top:12px}.bench-list>b{width:100%}.bench-list>span{font-size:12px;padding:6px 9px;border-radius:9px;background:rgba(255,255,255,.06)}.bench-list small{color:var(--muted)}
+.stats-note{font-size:12px;margin-top:-5px;margin-bottom:12px}
+@media(max-width:700px){.match-facts{grid-template-columns:repeat(2,minmax(0,1fr))}.lineups-pitches{grid-template-columns:1fr}.football-pitch{min-height:390px}.pitch-player{max-width:66px}.pitch-player-name{font-size:9px}}
+.team-logo-fallback{width:30px;height:30px;flex:0 0 30px;display:grid;place-items:center;border-radius:50%;background:rgba(255,255,255,.08);font-size:17px}
+.live-score{direction:ltr}.live-team{direction:rtl}.modal-hero{direction:ltr}.modal-team{direction:rtl;text-align:center}

@@ -112,7 +112,8 @@ export default {
             "/api/players/:id",
             "/api/players/:id/statistics",
             "/api/leagues",
-            "/api/countries"
+            "/api/countries",
+            "/api/teams/:id"
           ]
         }, 200, "no-store");
       }
@@ -198,6 +199,14 @@ export default {
           const params = new URLSearchParams();
           if (url.searchParams.get("name")) params.set("name", url.searchParams.get("name"));
           return await fetchHighlightly("/countries", params, env.HIGHLIGHTLY_API_KEY, 86400, ctx);
+        }
+
+        // Team details (used as a cached fallback when a match item has no team logo)
+        const teamMatch = url.pathname.match(/^\/api\/teams\/(\d+)$/);
+        if (teamMatch) {
+          const id = teamMatch[1];
+          if (!isValidId(id)) return jsonResponse({ error: "Invalid team ID" }, 400);
+          return await fetchHighlightly(`/teams/${id}`, null, env.HIGHLIGHTLY_API_KEY, 86400, ctx);
         }
 
         // Players search
