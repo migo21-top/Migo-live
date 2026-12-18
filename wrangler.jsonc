@@ -1,8 +1,7 @@
 {
-  "name": "playr",
+  "name": "curly-hall-c834",
   "compatibility_date": "2026-12-18",
   "assets": {
-    "directory": ".",
-    "binding": "ASSETS"
+    "directory": "."
   }
 }
