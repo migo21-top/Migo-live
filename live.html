@@ -1,42 +1,106 @@
 <!doctype html>
-<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PLAYR — المباريات المباشرة</title><link rel="stylesheet" href="style.css"></head>
-<body><div class="wrap"><header class="top"><a class="brand" href="index.html">PLAYR<span>.</span></a><nav class="nav"><a href="index.html">الرئيسية</a><a href="players.html">اللاعبون</a><a href="live.html">المباريات</a><a href="ai.html">المساعد الذكي</a></nav></header>
-<main><section class="hero"><div class="eyebrow">LIVE FOOTBALL DATA</div><h1>المباريات <span style="color:var(--green)">والنتائج</span></h1><p>بيانات المباريات من Highlightly. يتم تحديث القائمة عند إعادة التحميل.</p><div class="search"><input id="matchDate" type="date"><button class="btn primary" id="load">عرض المباريات</button></div><p id="status" class="muted">جارٍ تحميل المباريات...</p></section><div class="grid" id="matches"></div>
-<section style="margin-top:40px"><div class="section-head"><h2>ابحث عن لاعب</h2></div><div class="search"><input id="playerName" placeholder="اسم اللاعب بالإنجليزية أو العربية"><button class="btn primary" id="searchPlayer">بحث</button></div><div id="players" class="grid"></div></section></main><footer class="footer">PLAYR — البيانات المباشرة تتطلب ضبط مفتاح Highlightly في Cloudflare.</footer></div>
-<script>
-const $=id=>document.getElementById(id);
-const dateCairo=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Cairo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
-$('matchDate').value=dateCairo;
-const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function score(m){return m?.state?.score?.current ?? m?.score?.current ?? m?.score ?? '—'}
-function team(t){return typeof t==='string'?t:(t?.name||'غير معروف')}
-async function loadMatches(){
- $('status').textContent='جارٍ تحميل المباريات...'; $('matches').innerHTML='';
- try{
-  const r=await fetch('/api/matches?date='+encodeURIComponent($('matchDate').value)+'&timezone=Africa%2FCairo&limit=100');
-  const j=await r.json(); if(!r.ok) throw new Error(j.error||j.message||('HTTP '+r.status));
-  const rows=Array.isArray(j)?j:(j.data||[]);
-  if(!rows.length){$('status').textContent='لا توجد مباريات في هذا التاريخ أو أن خطتك لا تعرضها.';return}
-  $('status').textContent=`تم تحميل ${rows.length} مباراة`;
-  $('matches').innerHTML=rows.map(m=>{
-   const home=team(m.homeTeam||m.home_team), away=team(m.awayTeam||m.away_team);
-   const league=m.league?.name||m.competition?.name||'مباراة';
-   const state=m.state?.description||m.status?.description||m.status||'';
-   const dt=m.date?new Date(m.date).toLocaleString('ar-EG',{timeZone:'Africa/Cairo'}):'';
-   return `<article class="card" style="padding:20px"><div class="muted">${esc(league)} · ${esc(dt)}</div><h3 style="margin:16px 0">${esc(home)} <span style="color:var(--green)">${esc(score(m))}</span> ${esc(away)}</h3><div class="muted">${esc(state)}</div></article>`;
-  }).join('');
- }catch(e){$('status').textContent='تعذر تحميل المباريات: '+e.message}
-}
-async function searchPlayers(){
- const name=$('playerName').value.trim(); if(!name)return;
- $('players').innerHTML='<p>جارٍ البحث...</p>';
- try{
-  const r=await fetch('/api/players?name='+encodeURIComponent(name)+'&limit=10');
-  const j=await r.json(); if(!r.ok) throw new Error(j.error||j.message||('HTTP '+r.status));
-  const rows=j.data||[];
-  $('players').innerHTML=rows.length?rows.map(p=>`<article class="card" style="padding:18px"><h3>${esc(p.name)}</h3><div class="muted">${esc(p.fullName||'')}</div></article>`).join(''):'<p>لم يتم العثور على لاعبين.</p>';
- }catch(e){$('players').innerHTML='<p>خطأ: '+esc(e.message)+'</p>'}
-}
-$('load').addEventListener('click',loadMatches); $('searchPlayer').addEventListener('click',searchPlayers);
-loadMatches();
-</script></body></html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>PLAYR — المباريات المباشرة</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <div class="wrap">
+    <header class="top">
+      <a class="brand" href="index.html">PLAYR<span>.</span></a>
+      <nav class="nav">
+        <a href="index.html" data-t="home">الرئيسية</a>
+        <a href="players.html" data-t="players">اللاعبون</a>
+        <a href="live.html" class="active">المباريات</a>
+        <a href="ai.html" data-t="ai">المساعد الذكي</a>
+        <button class="btn" onclick="toggleLang()" data-lang>English</button>
+      </nav>
+    </header>
+
+    <main id="live-page">
+      <section class="live-hero">
+        <div class="eyebrow">LIVE FOOTBALL CENTER</div>
+        <h1>المباريات <span style="color:var(--green)">والنتائج</span></h1>
+        <p class="muted">متابعة مباشرة للمباريات القادمة والجارية والمنتهية عبر Highlightly مع تحديث تلقائي وتفاصيل كاملة.</p>
+      </section>
+
+      <section class="live-toolbar" aria-label="أدوات التحكم والفلترة">
+        <div class="live-date-row">
+          <button class="btn" id="prev-day" type="button">◀ اليوم السابق</button>
+          <input id="live-date" type="date" aria-label="اختر التاريخ">
+          <button class="btn" id="next-day" type="button">اليوم التالي ▶</button>
+          <button class="btn" id="today-btn" type="button">اليوم</button>
+          <button class="btn primary" id="load-matches" type="button">تحميل المباريات</button>
+        </div>
+
+        <div class="live-filters-row">
+          <input class="field" id="filter-team" type="search" placeholder="ابحث باسم الفريق...">
+          <select class="field" id="filter-league" aria-label="فلترة حسب البطولة">
+            <option value="">كل البطولات</option>
+          </select>
+          <select class="field" id="filter-country" aria-label="فلترة حسب الدولة">
+            <option value="">كل الدول</option>
+          </select>
+          <select class="field" id="sort-matches" aria-label="ترتيب المباريات">
+            <option value="kickoff-asc">الترتيب: موعد البداية (تصاعدي)</option>
+            <option value="kickoff-desc">الترتيب: موعد البداية (تنازلي)</option>
+            <option value="live-first">الترتيب: المباشر أولًا</option>
+          </select>
+        </div>
+
+        <div class="live-tabs-row">
+          <div class="live-tabs" role="tablist">
+            <button class="live-tab active" data-tab="live" role="tab" type="button">Live <span class="count" id="count-live">0</span></button>
+            <button class="live-tab" data-tab="upcoming" role="tab" type="button">Upcoming <span class="count" id="count-upcoming">0</span></button>
+            <button class="live-tab" data-tab="finished" role="tab" type="button">Finished <span class="count" id="count-finished">0</span></button>
+            <button class="live-tab" data-tab="all" role="tab" type="button">الكل <span class="count" id="count-all">0</span></button>
+          </div>
+
+          <div class="live-meta-bar">
+            <span class="live-pulse" id="auto-pulse"></span>
+            <span id="api-status" class="api-status">جارٍ التحقق...</span>
+            <button class="btn" id="toggle-auto" type="button" style="min-height:34px;padding:4px 10px;font-size:12px">تحديث تلقائي: مفعل</button>
+          </div>
+        </div>
+      </section>
+
+      <div id="live-error" class="notice-error" hidden></div>
+      <div id="live-matches" class="live-list"></div>
+      <div class="live-load-more">
+        <button class="btn" id="load-more-btn" type="button" hidden>Load More</button>
+      </div>
+
+      <section style="margin-top:42px">
+        <div class="section-head">
+          <h2>بحث سريع عن لاعب (Highlightly)</h2>
+        </div>
+        <div class="search">
+          <input id="playerName" placeholder="اسم اللاعب بالإنجليزية أو العربية">
+          <button class="btn primary" id="searchPlayer" type="button">بحث</button>
+        </div>
+        <p id="player-status" class="muted" style="margin-top:10px"></p>
+        <div id="players-search-grid" class="grid" style="margin-top:14px"></div>
+      </section>
+    </main>
+
+    <footer class="footer">PLAYR — البيانات المباشرة تُجلب عبر Cloudflare Worker باستخدام متغير البيئة السري HIGHLIGHTLY_API_KEY.</footer>
+  </div>
+
+  <!-- Match Details Modal -->
+  <div class="modal-backdrop" id="match-modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-card">
+      <div class="modal-top">
+        <div>
+          <div class="eyebrow" id="modal-league">MATCH DETAILS</div>
+          <h2 id="modal-title" style="margin:2px 0 0;font-size:18px">تفاصيل المباراة</h2>
+        </div>
+        <button class="btn" id="modal-close" type="button">إغلاق ✕</button>
+      </div>
+      <div id="modal-body" style="margin-top:12px"></div>
+    </div>
+  </div>
+</body>
+</html>

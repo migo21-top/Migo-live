@@ -1,47 +1,211 @@
-export default {
-  async fetch(request, env) {
-    const url = new URL(request.url);
-    if (url.pathname.startsWith("/api/")) {
-      if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
-      if (url.pathname === "/api/health") {
-        return json({ ok: true, configured: Boolean(env.HIGHLIGHTLY_API_KEY), provider: "Highlightly" });
-      }
-      if (!env.HIGHLIGHTLY_API_KEY) return json({ error: "API key is not configured. Add HIGHLIGHTLY_API_KEY in Cloudflare Worker secrets." }, 503);
-      let endpoint;
-      if (url.pathname === "/api/matches") endpoint = "/matches";
-      else if (url.pathname === "/api/players") endpoint = "/players";
-      else if (/^\/api\/players\/\d+$/.test(url.pathname)) endpoint = url.pathname.replace("/api", "");
-      else return json({ error: "Unknown API route" }, 404);
+const ALLOWED_MATCH_PARAMS = new Set([
+  "date", "timezone", "limit", "offset", "name",
+  "leagueName", "leagueId", "countryCode", "homeTeamName", "awayTeamName"
+]);
 
-      const params = new URLSearchParams();
-      for (const [key, value] of url.searchParams) {
-        if (["date","timezone","limit","offset","name","leagueName","countryCode","homeTeamName","awayTeamName"].includes(key)) params.set(key, value);
+const ALLOWED_PLAYER_PARAMS = new Set([
+  "name", "limit", "offset", "teamId", "leagueId"
+]);
+
+function isValidId(val) {
+  return /^\d{1,12}$/.test(String(val || ""));
+}
+
+function jsonResponse(data, status = 200, cacheControl = "no-store") {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": cacheControl,
+      "access-control-allow-origin": "*"
+    }
+  });
+}
+
+async function fetchHighlightly(path, searchParams, apiKey, ttlSeconds, ctx) {
+  const base = "https://soccer.highlightly.net";
+  const qs = searchParams && searchParams.toString() ? `?${searchParams.toString()}` : "";
+  const upstreamUrl = `${base}${path}${qs}`;
+
+  const cache = caches.default;
+  const cacheKey = new Request(`https://cache.playr.local${path}${qs}`, { method: "GET" });
+
+  if (ctx && ttlSeconds > 0) {
+    const cached = await cache.match(cacheKey);
+    if (cached) {
+      const headers = new Headers(cached.headers);
+      headers.set("x-playr-cache", "HIT");
+      return new Response(cached.body, { status: cached.status, headers });
+    }
+  }
+
+  const response = await fetch(upstreamUrl, {
+    headers: {
+      "x-rapidapi-key": apiKey,
+      "accept": "application/json"
+    },
+    cf: {
+      cacheTtl: ttlSeconds,
+      cacheEverything: ttlSeconds > 0
+    }
+  });
+
+  const bodyText = await response.text();
+  const contentType = response.headers.get("content-type") || "application/json; charset=utf-8";
+
+  const outHeaders = new Headers({
+    "content-type": contentType,
+    "cache-control": response.ok
+      ? `public, max-age=${Math.min(ttlSeconds, 60)}, stale-while-revalidate=${ttlSeconds}`
+      : "no-store",
+    "access-control-allow-origin": "*",
+    "x-playr-cache": "MISS"
+  });
+
+  const outResponse = new Response(bodyText, { status: response.status, headers: outHeaders });
+
+  if (response.ok && ctx && ttlSeconds > 0) {
+    ctx.waitUntil(cache.put(cacheKey, outResponse.clone()));
+  }
+  return outResponse;
+}
+
+async function fetchFirstAvailable(candidatePaths, apiKey, ttlSeconds, ctx) {
+  let lastResponse = null;
+  for (const path of candidatePaths) {
+    const res = await fetchHighlightly(path, null, apiKey, ttlSeconds, ctx);
+    if (res.ok) {
+      return res;
+    }
+    lastResponse = res;
+    if (res.status !== 404 && res.status !== 400) {
+      return res;
+    }
+  }
+  return lastResponse || jsonResponse({ error: "Endpoint not available on Highlightly plan", available: false }, 404);
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    const url = new URL(request.url);
+
+    if (url.pathname.startsWith("/api/")) {
+      if (request.method !== "GET") {
+        return jsonResponse({ error: "Method not allowed" }, 405);
       }
-      const upstream = `https://soccer.highlightly.net${endpoint}${params.size ? `?${params}` : ""}`;
+
+      if (url.pathname === "/api/health") {
+        return jsonResponse({
+          ok: true,
+          configured: Boolean(env.HIGHLIGHTLY_API_KEY),
+          provider: "Highlightly",
+          routes: [
+            "/api/health",
+            "/api/matches",
+            "/api/matches/:id",
+            "/api/events/:id",
+            "/api/statistics/:id",
+            "/api/lineups/:id",
+            "/api/players",
+            "/api/players/:id"
+          ]
+        }, 200, "no-store");
+      }
+
+      if (!env.HIGHLIGHTLY_API_KEY) {
+        return jsonResponse({
+          error: "API key is not configured. Add HIGHLIGHTLY_API_KEY in Cloudflare Worker secrets."
+        }, 503);
+      }
+
       try {
-        const response = await fetch(upstream, {
-          headers: { "x-rapidapi-key": env.HIGHLIGHTLY_API_KEY, "accept": "application/json" },
-          cf: { cacheTtl: endpoint === "/matches" ? 45 : 300, cacheEverything: true }
-        });
-        const body = await response.text();
-        return new Response(body, {
-          status: response.status,
-          headers: {
-            "content-type": response.headers.get("content-type") || "application/json; charset=utf-8",
-            "cache-control": "public, max-age=30",
-            "access-control-allow-origin": "*"
+        // Matches list
+        if (url.pathname === "/api/matches") {
+          const params = new URLSearchParams();
+          for (const [k, v] of url.searchParams) {
+            if (ALLOWED_MATCH_PARAMS.has(k) && v !== "") params.set(k, v);
           }
-        });
+          const dateVal = params.get("date");
+          const today = new Date().toISOString().slice(0, 10);
+          const ttl = dateVal === today ? 35 : 300;
+          return await fetchHighlightly("/matches", params, env.HIGHLIGHTLY_API_KEY, ttl, ctx);
+        }
+
+        // Single match details
+        const matchDetail = url.pathname.match(/^\/api\/matches\/(\d+)$/);
+        if (matchDetail) {
+          const id = matchDetail[1];
+          if (!isValidId(id)) return jsonResponse({ error: "Invalid match ID" }, 400);
+          return await fetchFirstAvailable(
+            [`/matches/${id}`],
+            env.HIGHLIGHTLY_API_KEY,
+            45,
+            ctx
+          );
+        }
+
+        // Match events / timeline
+        const eventsMatch = url.pathname.match(/^\/api\/(?:events|matches\/(\d+)\/events)(?:\/(\d+))?$/);
+        if (eventsMatch) {
+          const id = eventsMatch[1] || eventsMatch[2];
+          if (!isValidId(id)) return jsonResponse({ error: "Invalid match ID" }, 400);
+          return await fetchFirstAvailable(
+            [`/events/${id}`, `/matches/${id}/events`, `/highlights/${id}`],
+            env.HIGHLIGHTLY_API_KEY,
+            30,
+            ctx
+          );
+        }
+
+        // Match statistics
+        const statsMatch = url.pathname.match(/^\/api\/(?:statistics|matches\/(\d+)\/statistics)(?:\/(\d+))?$/);
+        if (statsMatch) {
+          const id = statsMatch[1] || statsMatch[2];
+          if (!isValidId(id)) return jsonResponse({ error: "Invalid match ID" }, 400);
+          return await fetchFirstAvailable(
+            [`/statistics/${id}`, `/matches/${id}/statistics`],
+            env.HIGHLIGHTLY_API_KEY,
+            45,
+            ctx
+          );
+        }
+
+        // Match lineups
+        const lineupsMatch = url.pathname.match(/^\/api\/(?:lineups|matches\/(\d+)\/lineups)(?:\/(\d+))?$/);
+        if (lineupsMatch) {
+          const id = lineupsMatch[1] || lineupsMatch[2];
+          if (!isValidId(id)) return jsonResponse({ error: "Invalid match ID" }, 400);
+          return await fetchFirstAvailable(
+            [`/lineups/${id}`, `/matches/${id}/lineups`],
+            env.HIGHLIGHTLY_API_KEY,
+            300,
+            ctx
+          );
+        }
+
+        // Players search
+        if (url.pathname === "/api/players") {
+          const params = new URLSearchParams();
+          for (const [k, v] of url.searchParams) {
+            if (ALLOWED_PLAYER_PARAMS.has(k) && v !== "") params.set(k, v);
+          }
+          return await fetchHighlightly("/players", params, env.HIGHLIGHTLY_API_KEY, 600, ctx);
+        }
+
+        // Player details
+        const playerMatch = url.pathname.match(/^\/api\/players\/(\d+)$/);
+        if (playerMatch) {
+          const id = playerMatch[1];
+          if (!isValidId(id)) return jsonResponse({ error: "Invalid player ID" }, 400);
+          return await fetchHighlightly(`/players/${id}`, null, env.HIGHLIGHTLY_API_KEY, 900, ctx);
+        }
+
+        return jsonResponse({ error: "Unknown API route" }, 404);
       } catch (error) {
-        return json({ error: "Unable to reach Highlightly", detail: String(error) }, 502);
+        return jsonResponse({ error: "Unable to reach Highlightly", detail: String(error) }, 502);
       }
     }
+
     return env.ASSETS.fetch(request);
   }
 };
-function json(data, status=200) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
-  });
-}

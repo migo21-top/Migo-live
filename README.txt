@@ -1,24 +1,25 @@
-PLAYR — Cloudflare Worker + static site + Highlightly proxy
+PLAYR_UPGRADED_COMPLETE — Cloudflare Worker + Static Site + Highlightly Proxy
 
 Cloudflare Workers Builds settings:
-- Git repository: migo21-top/Migo-live
 - Production branch: main
 - Build command: leave empty
 - Deploy command: npx wrangler deploy
 - Root directory: /
 - Disable builds: OFF
 
-IMPORTANT:
-1) Commit all files in this ZIP to the ROOT of the GitHub repository.
-2) In Cloudflare, open the Worker Settings > Variables and Secrets.
-3) Add a secret named HIGHLIGHTLY_API_KEY with your Highlightly key.
-4) Save and redeploy.
+Setup:
+1) Commit all files from this ZIP to the ROOT of your GitHub repository.
+2) In Cloudflare Worker Settings > Variables and Secrets, add secret: HIGHLIGHTLY_API_KEY
+3) Save and redeploy.
 
-Routes:
+API Routes:
 - /api/health
-- /api/matches?date=YYYY-MM-DD&timezone=Africa/Cairo
-- /api/players?name=PlayerName&limit=10
+- /api/matches
+- /api/matches/:id
+- /api/events/:id (and /api/matches/:id/events)
+- /api/statistics/:id (and /api/matches/:id/statistics)
+- /api/lineups/:id (and /api/matches/:id/lineups)
+- /api/players
+- /api/players/:id
 
-The API key is never placed in browser code or this ZIP.
-This integration uses Highlightly direct Football API at soccer.highlightly.net.
-The API plan controls data coverage and quota.
+Note: No API keys are stored in HTML, CSS, or browser JS.
