@@ -2,7 +2,7 @@
   const $ = id => document.getElementById(id), list = $('live-matches');
   if (!list) return;
   const date = $('live-date'), team = $('filter-team'), league = $('filter-league'), country = $('filter-country'), sort = $('sort-matches'), status = $('api-status'), error = $('live-error'), more = $('load-more-btn'), modal = $('match-modal');
-  let matches = [], activeTab = 'all', shown = 18, auto = false, timer = null, requestSeq = 0, optionsLoaded = false;
+  let matches = [], activeTab = 'all', shown = 18, auto = false, timer = null, requestSeq = 0;
   const teamLogoCache = new Map();
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const rows = x => Array.isArray(x) ? x : Array.isArray(x?.data) ? x.data : Array.isArray(x?.results) ? x.results : [];
@@ -32,7 +32,7 @@
   function updateCounts(a) { const c = { live: 0, upcoming: 0, finished: 0 }; a.forEach(m => c[category(m)]++); $('count-live').textContent = c.live; $('count-upcoming').textContent = c.upcoming; $('count-finished').textContent = c.finished; $('count-all').textContent = a.length; }
   function filtered() {
     const q = (team.value || '').trim().toLocaleLowerCase();
-    let a = matches.filter(m => { const h = teamName(homeOf(m)), v = teamName(awayOf(m)), hay = [h, v, leagueName(m)].join(' ').toLocaleLowerCase(); return (!q || hay.includes(q)) && (!league.value || leagueId(m) === league.value) && (!country.value || countryCode(m) === country.value); });
+    let a = matches.filter(m => { const h = teamName(homeOf(m)), v = teamName(awayOf(m)), hay = [h, v, leagueName(m)].join(' ').toLocaleLowerCase(); return (!q || hay.includes(q)) && (!league.value || String(leagueId(m)) === String(league.value)) && (!country.value || String(countryCode(m) || countryName(m)) === String(country.value)); });
     updateCounts(a);
     if (activeTab !== 'all') a = a.filter(m => category(m) === activeTab);
     a.sort((x, y) => sort.value === 'kickoff-desc' ? kickoff(y) - kickoff(x) : sort.value === 'live-first' ? (category(x) === 'live' ? -1 : category(y) === 'live' ? 1 : kickoff(x) - kickoff(y)) : kickoff(x) - kickoff(y));
@@ -54,11 +54,24 @@
     placeholders.forEach(node => { const logo = teamLogoCache.get(node.dataset.teamId); if (logo) { const img = document.createElement('img'); img.src = logo; img.alt = ''; img.loading = 'lazy'; img.onerror = () => img.replaceWith(Object.assign(document.createElement('span'), { className: 'team-logo-fallback', textContent: '⚽' })); node.replaceWith(img); } });
   }
   function fillSelect(el, first, items, valueFn, labelFn, current) { el.innerHTML = `<option value="">${first}</option>` + items.map(x => `<option value="${esc(valueFn(x))}">${esc(labelFn(x))}</option>`).join(''); if (items.some(x => String(valueFn(x)) === current)) el.value = current; }
-  async function loadOptions() {
-    const oldL = league.value, oldC = country.value;
-    const [ls, cs] = await Promise.all([api('/api/leagues'), api('/api/countries')]);
-    fillSelect(league, 'كل البطولات', rows(ls), x => x.id, x => `${x.group ? x.group + ' · ' : ''}${x.name}`, oldL);
-    fillSelect(country, 'كل الدول', rows(cs), x => x.code, x => x.name, oldC);
+  // Build filters from the fixtures actually returned for the selected Cairo day.
+  // This prevents yesterday's/season-wide catalogue options from leaving the
+  // user with leagues that have no matches on the selected date.
+  function loadOptionsForDay(dayMatches) {
+    const oldL = String(league.value || ''), oldC = String(country.value || '');
+    const leagues = [...new Map(dayMatches.map(m => {
+      const id = leagueId(m);
+      return id ? [id, { id, name: leagueName(m) || 'بطولة غير محددة', group: m.league?.group || '' }] : null;
+    }).filter(Boolean)).values()].sort((a,b) => a.name.localeCompare(b.name, 'ar'));
+    const countries = [...new Map(dayMatches.map(m => {
+      const code = countryCode(m), name = countryName(m);
+      return code || name ? [code || name, { code: code || name, name: name || code }] : null;
+    }).filter(Boolean)).values()].sort((a,b) => a.name.localeCompare(b.name, 'ar'));
+    fillSelect(league, `كل دوريات اليوم (${leagues.length})`, leagues, x => x.id, x => `${x.group ? x.group + ' · ' : ''}${x.name}`, oldL);
+    fillSelect(country, `كل الدول اليوم (${countries.length})`, countries, x => x.code, x => x.name, oldC);
+    // If the previous selection is not present today, reset to all today's leagues.
+    if (oldL && !leagues.some(x => String(x.id) === oldL)) league.value = '';
+    if (oldC && !countries.some(x => String(x.code) === oldC)) country.value = '';
   }
   async function load() {
     const seq = ++requestSeq; $('load-matches').disabled = true; error.hidden = true; status.textContent = 'جارٍ تحميل المباريات...'; list.innerHTML = '<div class="panel">جارٍ تحميل المباريات...</div>';
@@ -68,7 +81,7 @@
       const d = date.value || today();
       const p = await api(`/api/matches?date=${encodeURIComponent(d)}&timezone=Africa%2FCairo`);
       const all = rows(p); if (seq !== requestSeq) return; matches = all;
-      if (!optionsLoaded) { await loadOptions(); optionsLoaded = true; }
+      loadOptionsForDay(matches);
       shown = 18; render();
       status.textContent = `PitchAPI · ${matches.length} مباراة · ${p.meta?.catalogueCompetitions || 'كل البطولات المتاحة'} بطولة · توقيت القاهرة`;
       const coverage = $('coverage-note'); if (coverage && Array.isArray(p.meta?.unavailableCompetitions)) coverage.hidden = false;
