@@ -5,7 +5,14 @@ function json(data, status = 200, cache = 'no-store', extra = {}) {
   return new Response(JSON.stringify(data), { status, headers: { 'content-type':'application/json; charset=utf-8', 'cache-control':cache, 'access-control-allow-origin':'*', ...extra } });
 }
 function isUuid(id) { return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(id||'')); }
-function arr(x) { return Array.isArray(x) ? x : Array.isArray(x?.data) ? x.data : []; }
+function arr(x) {
+  if (Array.isArray(x)) return x;
+  if (Array.isArray(x?.data)) return x.data;
+  if (Array.isArray(x?.data?.matches)) return x.data.matches;
+  if (Array.isArray(x?.matches)) return x.matches;
+  if (Array.isArray(x?.results)) return x.results;
+  return [];
+}
 async function upstream(path, key, ttl = 60) {
   const url = `${API}${path}`;
   if (ttl) { const hit = await CACHE.match(new Request(url)); if (hit) return hit; }
@@ -98,7 +105,8 @@ export default {
         const q = new URLSearchParams({sport:'football',limit:String(Math.min(200,Math.max(1,requestedLimit)))});
         for (const k of ['date','status','league']) if (url.searchParams.has(k) && url.searchParams.get(k)) q.set(k,url.searchParams.get(k));
         if (url.searchParams.has('league') && url.searchParams.has('page')) q.set('page',String(Math.max(1,Number(url.searchParams.get('page'))||1)));
-        if (url.searchParams.has('timezone')) q.set('tz',url.searchParams.get('timezone'));
+        // BigBallsData expects the IANA parameter name `timezone`, not `tz`.
+        if (url.searchParams.has('timezone')) q.set('timezone',url.searchParams.get('timezone'));
         const r = await readJson(await upstream(`/v1/matches?${q}`,key,45));
         if (r.status >= 400) return json(r.data,r.status);
         const leagueRes = await readJson(await upstream('/v1/leagues?sport=football',key,21600));
@@ -110,7 +118,7 @@ export default {
       if (url.pathname === '/api/leagues') {
         const r = await readJson(await upstream('/v1/leagues?sport=football',key,21600));
         if (r.status >= 400) return json(r.data,r.status);
-        const leagues = arr(r.data).map(x=>({ id:x.name || x.display_name || x.league || x.code || x.slug, name:x.name || x.display_name || x.league, countryCode:x.country_code || x.country?.code || x.country || '', countryName:x.country_name || x.country?.name || x.country || '' }));
+        const leagues = arr(r.data).map(x=>({ id:x.league || x.code || x.slug || x.name || x.display_name, name:x.name || x.display_name || x.league || x.code || x.slug, countryCode:x.country_code || x.country?.code || (typeof x.country==='string'?x.country:''), countryName:x.country_name || x.country?.name || (typeof x.country==='string'?x.country:'') })).filter(x=>x.id && x.name);
         return json({data:leagues,meta:r.data?.meta},200,'public, max-age=21600');
       }
       if (url.pathname === '/api/countries') {
