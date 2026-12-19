@@ -157,20 +157,22 @@
     return `<div class="match-facts">${facts.filter(x => x[1] !== undefined && x[1] !== null && x[1] !== '').map(([k, v]) => `<div><small>${k}</small><b>${esc(v)}</b></div>`).join('') || '<p class="muted">تفاصيل إضافية غير متاحة لهذه المباراة.</p>'}</div>`;
   }
   function eventRows(raw, item) {
-    return rows(raw).map(x => ({ type: x.event_type || x.type || 'حدث', player: x.player?.name || x.player_name || '', minute: x.minute == null ? '' : `${x.minute}${x.minute_added || x.added ? `+${x.minute_added || x.added}` : ''}'`, team: x.team_id === homeOf(item).id ? teamName(homeOf(item)) : x.team_id === awayOf(item).id ? teamName(awayOf(item)) : '', extra: x.sub_in_player?.name || x.player_in?.name || x.assist?.name || (x.player_out?.name ? `خروج: ${x.player_out.name}` : '') }));
+    return rows(raw).map(x => { const minute = x.minute ?? x.time?.elapsed ?? x.elapsed; const added = x.minute_added ?? x.time?.extra ?? x.added; const tid = x.team_id ?? x.team?.id; return { type: x.event_type || x.type || 'حدث', player: x.player?.name || x.player_name || '', minute: minute == null ? '' : `${minute}${added ? `+${added}` : ''}'`, team: tid === homeOf(item).id ? teamName(homeOf(item)) : tid === awayOf(item).id ? teamName(awayOf(item)) : (x.team?.name || ''), extra: x.detail || x.comments || x.sub_in_player?.name || x.player_in?.name || x.assist?.name || (x.player_out?.name ? `خروج: ${x.player_out.name}` : '') }; });
   }
   function statsHtml(raw) {
     const periods = raw?.data?.periods || [];
     if (periods.length) return periods.map(period => `<div class="stats-team-block"><h4>${esc(period.period)}</h4>${(period.groups || []).map(group => `<h5>${esc(group.name)}</h5>${(group.items || []).map(item => `<div class="live-event"><span>${esc(item.title || item.key)}</span><b>${esc(item.home ?? '—')} – ${esc(item.away ?? '—')}</b></div>`).join('')}`).join('')}</div>`).join('');
     const liveStats = raw?.data?.stats || [];
     if (liveStats.length) return `<div class="stats-team-block">${liveStats.map(item => `<div class="live-event"><span>${esc(item.title || item.key)}</span><b>${esc(item.home ?? '—')} – ${esc(item.away ?? '—')}</b></div>`).join('')}</div>`;
+    const providerTeams = Array.isArray(raw?.data) ? raw.data : [];
+    if (providerTeams.some(team => Array.isArray(team.statistics))) return providerTeams.map(team => `<div class="stats-team-block"><h4>${esc(team.team?.name || 'الفريق')}</h4>${(team.statistics || []).map(stat => `<div class="live-event"><span>${esc(stat.type || stat.key || 'إحصائية')}</span><b>${esc(stat.value ?? '—')}</b></div>`).join('')}</div>`).join('');
     return '<p class="muted">إحصائيات المباراة غير متاحة حتى الآن.</p>';
   }
   const statLabels = { rating: 'التقييم', minutes: 'دقائق اللعب', minutes_played: 'دقائق اللعب', goals: 'الأهداف', assists: 'التمريرات الحاسمة', xg: 'الأهداف المتوقعة', xa: 'التمريرات المتوقعة', shots: 'التسديدات', shots_on_target: 'تسديدات على المرمى', touches: 'لمسات', passes: 'التمريرات', accurate_passes: 'تمريرات صحيحة', tackles: 'التدخلات', interceptions: 'الاعتراضات', clearances: 'التشتيت', recoveries: 'استعادة الكرة', duels_won: 'الالتحامات الناجحة', saves: 'التصديات', yellow_cards: 'بطاقات صفراء', red_cards: 'بطاقات حمراء' };
   function flattenStats(stats) {
-    const out = [];
-    const walk = value => {
-      if (Array.isArray(value)) { value.forEach(walk); return; }
+    const out = [], seen = new Set();
+    const walk = (value, path = []) => {
+      if (Array.isArray(value)) { value.forEach(v => walk(v, path)); return; }
       if (!value || typeof value !== 'object') return;
       if (value.key && ('value' in value || 'total' in value)) {
         const key = String(value.key).toLowerCase();
@@ -181,16 +183,26 @@
         return;
       }
       for (const [key, child] of Object.entries(value)) {
-        if (['player','id','player_id','team_id','match_id','name','image_url','shirt_number'].includes(key)) continue;
-        if (child && typeof child === 'object') walk(child);
+        if (['player','id','player_id','team_id','match_id','name','image_url','photo','shirt_number','team','league','grid','pos','position','number'].includes(key)) continue;
+        if (child && typeof child === 'object') walk(child, [...path, key]);
+        else if (child !== null && child !== undefined && child !== '') {
+          const label = statLabels[key] || key.replaceAll('_', ' ');
+          const signature = `${label}:${child}`;
+          if (!seen.has(signature) && typeof child !== 'boolean') { seen.add(signature); out.push([label, child]); }
+        }
       }
     };
     walk(stats);
-    return out.slice(0, 10);
+    return out.slice(0, 18);
   }
+
   function playerStatsHtml(raw, matchId, lineups) {
     const payload = raw?.data || raw || {};
-    const supplied = Array.isArray(payload) ? payload : Array.isArray(payload.players) ? payload.players : rows(raw);
+    const suppliedRaw = Array.isArray(payload) ? payload : Array.isArray(payload.players) ? payload.players : rows(raw);
+    const supplied = suppliedRaw.flatMap(group => Array.isArray(group?.players) ? group.players.map(item => ({ ...item, team: item.team || group.team || null })) : [group]).map(row => {
+      if (row?.player && Array.isArray(row.statistics) && !row.stats) return { ...row, stats: row.statistics[0] || row.statistics };
+      return row;
+    });
     const allPlayers = [];
     for (const team of [lineups?.homeTeam, lineups?.awayTeam]) {
       if (!team) continue;
@@ -202,10 +214,10 @@
     if (!data.length) return '<p class="muted">لم ينشر المصدر قائمة اللاعبين أو إحصاءاتهم لهذه المباراة بعد.</p>';
     return `<div class="player-stats-note">يتم عرض كل لاعبي التشكيل المتاحين؛ وقد تظهر الإحصائيات كغير منشورة إذا لم يرسلها مزود البيانات.</div><div class="grid player-match-grid">${data.map(row => {
       const p = row.player || row;
-      const statGroups = row.stats || row.groups || row.stat_groups || [row.top_stats, row.attack, row.defense, row.duels].filter(Boolean);
+      const statGroups = row.stats || row.groups || row.stat_groups || row.statistics || [row.top_stats, row.attack, row.defense, row.duels].filter(Boolean);
       const stats = flattenStats(statGroups);
       const playerTitle = p.id ? `<a href="player.html?id=${encodeURIComponent(p.id)}&matchId=${encodeURIComponent(matchId)}"><b>${esc(p.name || 'لاعب')}</b></a>` : `<b>${esc(p.name || 'لاعب')}</b>`;
-      return `<article class="panel player-stat-card">${playerTitle}${row.teamName ? `<small>${esc(row.teamName)}</small>` : ''}<div class="muted" style="margin-top:8px">${stats.length ? stats.map(([k, v]) => `<span class="player-stat-chip">${esc(k)}: <b>${esc(v)}</b></span>`).join('') : '<span class="stats-unavailable">الإحصائيات الفردية غير منشورة من المصدر</span>'}</div></article>`;
+      return `<article class="panel player-stat-card">${playerTitle}${(row.teamName || row.team?.name) ? `<small>${esc(row.teamName || row.team.name)}</small>` : ''}<div class="muted" style="margin-top:8px">${stats.length ? stats.map(([k, v]) => `<span class="player-stat-chip">${esc(k)}: <b>${esc(v)}</b></span>`).join('') : '<span class="stats-unavailable">الإحصائيات الفردية غير منشورة من المصدر</span>'}</div></article>`;
     }).join('')}</div>`;
   }
   async function details(id) {
@@ -217,7 +229,7 @@
         api(`/api/lineups/${encodeURIComponent(id)}`).catch(() => null),
         api(`/api/events/${encodeURIComponent(id)}`).catch(() => null),
         api(`/api/statistics/${encodeURIComponent(id)}`).catch(() => null),
-        api(`/api/matches/${encodeURIComponent(id)}/players`).catch(() => null),
+        String(id).startsWith('af_') ? api(`/api/players/${encodeURIComponent(id)}`).catch(() => null) : api(`/api/matches/${encodeURIComponent(id)}/players`).catch(() => null),
         category(m) === 'live' ? api(`/api/matches/${encodeURIComponent(id)}/live`).catch(() => null) : Promise.resolve(null)
       ]);
       const item = unwrap(detailRaw) || m, lineups = unwrap(lineupsRaw) || {}, liveData = unwrap(liveRaw) || null;

@@ -57,8 +57,8 @@ function countryLabel(code, fallback = '') {
 function competitionLabel(name, countryCode = '') {
   const n = String(name || '').trim().toLowerCase().replace(/[’']/g, '').replace(/\s+/g, ' ');
   const c = String(countryCode || '').toUpperCase();
+  if (/caf.*champions league|champions league.*africa|africa.*champions league/.test(n)) return 'دوري أبطال أفريقيا';
   if (/champions league/.test(n) && !/africa|caf/.test(n)) return 'دوري أبطال أوروبا';
-  if (/caf champions league|champions league africa/.test(n)) return 'دوري أبطال أفريقيا';
   if (/europa league/.test(n)) return 'الدوري الأوروبي';
   if (/conference league/.test(n)) return 'دوري المؤتمر الأوروبي';
   if (/world cup/.test(n)) return 'كأس العالم';
@@ -315,7 +315,13 @@ async function getCatalogue(key, ctx) {
 function supportedLeagues(catalogue) {
   // PitchAPI's /leagues catalogue is authoritative: include every competition
   // it returns (currently 77), not a hand-picked subset of countries or tiers.
-  return catalogue.filter(x => x && x.id).map(x => {
+  return catalogue.filter(x => {
+    if (!x || !x.id) return false;
+    const code = String(x.country_code || x.country?.code || '').toUpperCase();
+    const country = String(x.country_name || x.country?.name || x.country || '').toLowerCase();
+    // Explicitly exclude Israeli domestic competitions from the catalogue.
+    return code !== 'IL' && code !== 'ISR' && !/israel|israeli/.test(country);
+  }).map(x => {
     const code = String(x.country_code || x.country?.code || '').toUpperCase();
     const originalName = String(x.name || 'Competition');
     const label = competitionLabel(originalName, code);
@@ -334,42 +340,55 @@ function supportedLeagues(catalogue) {
 
 async function getDomesticCupLeagues(key, season, ctx) {
   if (!key) return [];
-  const normalize = value => String(value || '').toLowerCase().replace(/[’']/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
-  // Exactly two cached discovery requests: one broad cup lookup (including
-  // Egypt and Saudi domestic cups), and one CAF lookup.
+  const normalize = value => String(value || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’']/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+  // Keep the two discovery lookups, but do not pin the league catalogue to one
+  // calendar year: cup seasons can start in the previous year and APIs may
+  // publish the next season before it begins.
   const [cupResult, cafResult] = await Promise.allSettled([
-    footballUpstream(`/leagues?search=Cup&season=${season}`, key, ctx, 86400),
-    footballUpstream(`/leagues?search=CAF&season=${season}`, key, ctx, 86400)
+    footballUpstream('/leagues?search=Cup', key, ctx, 86400),
+    footballUpstream('/leagues?search=CAF', key, ctx, 86400)
   ]);
   const cupRows = cupResult.status === 'fulfilled' && Array.isArray(cupResult.value?.response) ? cupResult.value.response : [];
   const cafRows = cafResult.status === 'fulfilled' && Array.isArray(cafResult.value?.response) ? cafResult.value.response : [];
-  const wantedCups = new Set(['fa cup', 'efl cup', 'league cup', 'copa del rey', 'dfb pokal', 'coppa italia', 'coupe de france', 'cup', 'egypt cup', 'egyptian cup', "king s cup", 'kings cup', 'king cup']);
+  const chooseSeason = row => {
+    const years = (Array.isArray(row.seasons) ? row.seasons : []).map(x => Number(x.year || x.season || x)).filter(Number.isFinite);
+    if (!years.length) return Number(season);
+    const eligible = years.filter(y => y <= Number(season) && y >= Number(season) - 1).sort((a,b) => b-a);
+    return eligible[0] || years.sort((a,b) => Math.abs(a-Number(season))-Math.abs(b-Number(season)))[0];
+  };
   const domestic = cupRows.filter(row => {
     const name = normalize(row.league?.name);
     const country = normalize(row.country?.name || row.league?.country || '');
     const countryCode = String(row.country?.code || row.league?.country_code || '').toUpperCase();
     const isEgypt = /egypt/.test(country) || ['EG', 'EGY'].includes(countryCode);
-    const isSaudi = /saudi/.test(country) || ['SA', 'SAU', 'KSA'].includes(countryCode);
-    const egyptCup = isEgypt && (wantedCups.has(name) || /(?:^| )egypt(?:ian)? cup$/.test(name) || name === 'cup');
-    // API-Football has returned the Saudi competition under slightly different
-    // punctuation/name variants; match the official King's Cup by country + name.
-    const saudiCup = isSaudi && /(?:^| )(?:king s cup|kings cup|king cup)$/.test(name);
-    const euroCup = wantedCups.has(name) && !isEgypt && !isSaudi;
+    const isSaudi = /saudi|arabia/.test(country) || ['SA', 'SAU', 'KSA'].includes(countryCode);
+    const isCup = /cup/.test(name);
+    const egyptCup = isEgypt && isCup;
+    const saudiCup = isSaudi && isCup && /(king|kings|custodian|champion)/.test(name);
+    const euroCup = !isEgypt && !isSaudi && ['fa cup','efl cup','league cup','copa del rey','dfb pokal','coppa italia','coupe de france'].includes(name);
     return egyptCup || saudiCup || euroCup;
   }).map(row => {
     const name = String(row.league?.name || 'Cup');
     const country = String(row.country?.name || row.league?.country || '');
     const normalized = normalize(name);
-    const label = /egypt/i.test(country) ? 'كأس مصر' : /saudi/i.test(country) || /(?:^| )(?:king s cup|kings cup|king cup)$/.test(normalized) ? 'كأس خادم الحرمين الشريفين' : name;
+    const isEgypt = /egypt/i.test(country) || ['EG','EGY'].includes(String(row.country?.code || '').toUpperCase());
+    const isSaudi = /saudi|arabia/i.test(country) || ['SA','SAU','KSA'].includes(String(row.country?.code || '').toUpperCase());
+    const label = isEgypt ? 'كأس مصر' : isSaudi ? 'كأس خادم الحرمين الشريفين' : name;
     return { id: `af_${row.league.id}`, apiFootballId: row.league.id, name, label,
-      country_name: /egypt/.test(country) ? 'مصر' : /saudi/.test(country) ? 'السعودية' : country,
-      country_code: row.country?.code || '', group: 'الكؤوس المحلية', featured: true, source: 'API-Football', season };
+      country_name: isEgypt ? 'مصر' : isSaudi ? 'السعودية' : country,
+      country_code: row.country?.code || '', group: 'الكؤوس المحلية', featured: true, source: 'API-Football', season: chooseSeason(row) };
   });
-  const caf = cafRows.filter(row => /^CAF (Champions League|Confederation Cup)$/i.test(String(row.league?.name || '')))
-    .map(row => ({ id: `af_${row.league.id}`, apiFootballId: row.league.id, name: row.league.name,
-      label: /^CAF Champions League$/i.test(row.league.name) ? 'دوري أبطال أفريقيا' : 'كأس الكونفدرالية الأفريقية',
-      country_name: 'أفريقيا', country_code: 'CAF', group: 'بطولات أفريقيا', featured: true, source: 'API-Football', season }));
-  return [...domestic, ...caf].filter((item, index, all) => all.findIndex(x => x.id === item.id) === index);
+  const caf = cafRows.filter(row => {
+    const name = normalize(row.league?.name);
+    return name.includes('caf') && (name.includes('champions league') || name.includes('confederation cup'));
+  }).map(row => {
+    const name = String(row.league?.name || 'CAF competition');
+    const normalized = normalize(name);
+    return { id: `af_${row.league.id}`, apiFootballId: row.league.id, name,
+      label: normalized.includes('champions league') ? 'دوري أبطال أفريقيا' : 'كأس الكونفدرالية الأفريقية',
+      country_name: 'أفريقيا', country_code: 'CAF', group: 'بطولات أفريقيا', featured: true, source: 'API-Football', season: chooseSeason(row) };
+  });
+  return [...domestic, ...caf].filter((item, index, all) => item.apiFootballId && all.findIndex(x => x.id === item.id) === index);
 }
 
 function apiFootballCupMatch(row) {
@@ -389,7 +408,7 @@ async function getDomesticCupMatches(date, key, ctx) {
   const utcDates = [shiftDate(date, -1), date];
   const fixtures = await Promise.all(leagues.flatMap(league => utcDates.map(async queryDate => {
     try {
-      const body = await footballUpstream(`/fixtures?date=${encodeURIComponent(queryDate)}&league=${league.apiFootballId}&season=${season}`, key, ctx, 45);
+      const body = await footballUpstream(`/fixtures?date=${encodeURIComponent(queryDate)}&league=${league.apiFootballId}&season=${league.season || season}`, key, ctx, 45);
       return (Array.isArray(body.response) ? body.response : []).filter(row => localDate(row.fixture?.date) === date).map(apiFootballCupMatch);
     } catch { return []; }
   })));
@@ -451,15 +470,15 @@ export default {
           const seasonsBody = await footballUpstream(`/players/seasons?player=${encodeURIComponent(id)}`, footballKey, ctx, 86400).catch(() => ({ response: [] }));
           const seasons = (Array.isArray(seasonsBody?.response) ? seasonsBody.response : []).filter(x => /^\d{4}$/.test(String(x))).map(Number).sort((a,b) => b-a);
           const currentSeason = Number(url.searchParams.get('season') || new Date().getUTCFullYear());
-          const seasonsToLoad = seasons.length ? seasons : [currentSeason, currentSeason - 1];
+          const seasonsToLoad = seasons.length ? [...seasons].sort((a,b) => b-a).slice(0, 8) : [currentSeason, currentSeason - 1];
           // Every available season is fetched once and cached for 24h by the upstream helper.
           // Sequential calls avoid bursts against the user's API quota.
           const seasonRows = [];
           for (const season of seasonsToLoad) {
             try {
               const body = await footballUpstream(`/players?id=${encodeURIComponent(id)}&season=${season}`, footballKey, ctx, 86400);
-              const row = Array.isArray(body?.response) ? body.response[0] : null;
-              if (row) seasonRows.push({ season, player: row.player || {}, statistics: row.statistics || [] });
+              const row = Array.isArray(body?.response) ? body.response.find(x => Number(x.player?.id || x.player_id || id) === Number(id)) || body.response[0] : null;
+              if (row) seasonRows.push({ season, player: row.player || {}, statistics: Array.isArray(row.statistics) ? row.statistics : [] });
             } catch (_) {}
           }
           const richestPlayer = seasonRows.map(x => x.player).find(x => x && (x.age || x.nationality || x.height || x.weight)) || {};
@@ -580,7 +599,14 @@ export default {
       if ((match = url.pathname.match(/^\/api\/matches\/([^/]+)\/players$/))) {
         const id = match[1]; if (!isId(id, 'm')) return json({ error: 'معرّف المباراة غير صحيح.' }, 400);
         const body = await upstream(`/matches/${id}/players`, key, ctx, 600);
-        return json({ data: arr(unwrap(body)) });
+        const raw = unwrap(body);
+        const sourceRows = arr(raw);
+        const normalized = sourceRows.flatMap(item => {
+          if (Array.isArray(item?.players)) return item.players.map(p => ({ ...p, team: p.team || item.team || null }));
+          if (Array.isArray(item?.statistics) && item.player) return [item];
+          return [item];
+        }).filter(item => item && (item.player || item.name || item.player_name));
+        return json({ data: normalized.length ? normalized : sourceRows });
       }
       if ((match = url.pathname.match(/^\/api\/matches\/([^/]+)\/live$/))) {
         const id = match[1]; if (!isId(id, 'm')) return json({ error: 'معرّف المباراة غير صحيح.' }, 400);
@@ -594,11 +620,11 @@ export default {
         if (!row) return json({ error: 'المباراة غير موجودة.' }, 404);
         return json({ data: apiFootballCupMatch(row) });
       }
-      if ((match = url.pathname.match(/^\/api\/(events|statistics|lineups)\/af_(\d+)$/))) {
+      if ((match = url.pathname.match(/^\/api\/(events|statistics|lineups|players)\/af_(\d+)$/))) {
         const [, kind, fixtureId] = match;
         if (kind === 'lineups') return json({ data: { homeTeam: null, awayTeam: null, note: 'التشكيلة الرسمية غير متاحة من مصدر الكؤوس لهذه المباراة.' } });
         if (!footballKey) return json({ error: 'مفتاح API-Football غير مضبوط.' }, 503);
-        const path = kind === 'events' ? `/fixtures/events?fixture=${fixtureId}` : `/fixtures/statistics?fixture=${fixtureId}`;
+        const path = kind === 'events' ? `/fixtures/events?fixture=${fixtureId}` : kind === 'statistics' ? `/fixtures/statistics?fixture=${fixtureId}` : `/fixtures/players?fixture=${fixtureId}`;
         const body = await footballUpstream(path, footballKey, ctx, 60);
         return json({ data: body.response || [] });
       }
