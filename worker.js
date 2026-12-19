@@ -1,4 +1,5 @@
 const API_BASE = 'https://api.pitchapi.dev/v1';
+const TV_GUIDE_BASE = 'https://api.tvguideapi.com/v1';
 const FOOTBALL_API_BASE = 'https://v3.football.api-sports.io';
 const TZ = 'Africa/Cairo';
 const FEATURED = [
@@ -334,6 +335,30 @@ async function upstream(path, key, ctx, ttl = 0) {
   }
   return body;
 }
+async function tvGuideRequest(path, key, ttl = 0) {
+  const url = `${TV_GUIDE_BASE}${path}`;
+  const cacheKey = new Request(url, { method: 'GET' });
+  if (ttl > 0 && typeof caches !== 'undefined' && caches.default) {
+    const cached = await caches.default.match(cacheKey);
+    if (cached) return cached.json();
+  }
+  const response = await fetch(url, { headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' } });
+  let body;
+  try { body = await response.json(); }
+  catch { throw Object.assign(new Error('استجابة غير صالحة من TV Guide.'), { status: 502 }); }
+  if (!response.ok || body?.error) {
+    const e = body?.error || {};
+    throw Object.assign(new Error(e.message || `TV Guide HTTP ${response.status}`), { status: response.status || 502, code: e.code });
+  }
+  if (ttl > 0 && typeof caches !== 'undefined' && caches.default) {
+    const cachedResponse = new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json', 'cache-control': `public, max-age=${ttl}` } });
+    await caches.default.put(cacheKey, cachedResponse);
+  }
+  return body;
+}
+function normalizeBroadcastTeam(value) {
+  return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\b(fc|cf|sc|afc|club)\b/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+}
 async function footballUpstream(path, key, ctx, ttl = 0) {
   const url = `${FOOTBALL_API_BASE}${path}`;
   const cacheKey = new Request(`${url}${url.includes('?') ? '&' : '?'}__playr_cache=profilefix3`, { method: 'GET' });
@@ -446,6 +471,7 @@ export default {
     }
     const key = env.PITCHAPI_KEY;
     const footballKey = env.API_FOOTBALL_KEY;
+    const tvGuideKey = env.TV_GUIDE_API_KEY;
     if (url.pathname.startsWith('/api/player-')) {
       if (!footballKey) return json({ error: 'مفتاح API-Football غير مضبوط. أضف Secret باسم API_FOOTBALL_KEY في Cloudflare.' }, 503);
       try {
@@ -612,6 +638,40 @@ export default {
       }
 
       let match;
+      if ((match = url.pathname.match(/^\/api\/matches\/([^/]+)\/broadcasts$/))) {
+        const id = match[1];
+        if (!isId(id, 'm')) return json({ error: 'معرّف المباراة غير صحيح.' }, 400);
+        if (!tvGuideKey) return json({ data: [], available: false });
+        const matchBody = unwrap(await upstream(`/matches/${id}`, key, ctx, 300)) || {};
+        const homeName = matchBody.home_team?.name || '';
+        const awayName = matchBody.away_team?.name || '';
+        const matchDate = localDate(matchBody.time_utc, TZ);
+        if (!homeName || !awayName || !matchDate) return json({ data: [], available: false });
+        const eventsBody = await tvGuideRequest(`/events?sport=football&date=${encodeURIComponent(matchDate)}&country=EG`, tvGuideKey, 180);
+        const homeKey = normalizeBroadcastTeam(homeName);
+        const awayKey = normalizeBroadcastTeam(awayName);
+        const candidates = arr(unwrap(eventsBody)).filter(event => {
+          const eventHome = normalizeBroadcastTeam(event.home);
+          const eventAway = normalizeBroadcastTeam(event.away);
+          if (!eventHome || !eventAway) return false;
+          const exact = eventHome === homeKey && eventAway === awayKey;
+          const reverse = eventHome === awayKey && eventAway === homeKey;
+          const timeGap = Math.abs(Date.parse(event.start || '') - Date.parse(matchBody.time_utc || ''));
+          return (exact || reverse) && Number.isFinite(timeGap) && timeGap <= 4 * 60 * 60 * 1000;
+        });
+        if (!candidates.length) return json({ data: [], available: true });
+        const selectedEvent = candidates.sort((a, b) => Math.abs(Date.parse(a.start) - Date.parse(matchBody.time_utc)) - Math.abs(Date.parse(b.start) - Date.parse(matchBody.time_utc)))[0];
+        const broadcastsBody = await tvGuideRequest(`/events/${encodeURIComponent(selectedEvent.id)}/broadcasts?country=EG`, tvGuideKey, 180);
+        const broadcasts = arr(unwrap(broadcastsBody)).filter(item => item.country === 'EG' && item.kind === 'live');
+        const channels = await Promise.all(broadcasts.map(async item => {
+          try {
+            const channelBody = await tvGuideRequest(`/channels/${encodeURIComponent(item.channel)}`, tvGuideKey, 86400);
+            const channel = unwrap(channelBody) || {};
+            return channel.name ? { name: channel.name, logo: channel.logo || null } : null;
+          } catch { return null; }
+        }));
+        return json({ data: [...new Map(channels.filter(Boolean).map(channel => [channel.name, channel])).values()], available: true });
+      }
       if ((match = url.pathname.match(/^\/api\/matches\/([^/]+)\/live$/))) {
         const id = match[1]; if (!isId(id, 'm')) return json({ error: 'معرّف المباراة غير صحيح.' }, 400);
         const body = await upstream(`/matches/${id}/live`, key, ctx, 0);
