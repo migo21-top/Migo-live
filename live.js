@@ -166,7 +166,7 @@
   }
 
   function detailFacts(item, fallback) {
-    const facts = [['موعد المباراة', item.date ? new Intl.DateTimeFormat('ar-EG', { dateStyle: 'full', timeStyle: 'short', timeZone: 'Africa/Cairo' }).format(new Date(item.date)) : null], ['الملعب', item.venue?.name || item.stadium], ['الحكم', typeof item.referee === 'string' ? item.referee : item.referee?.name], ['الجولة', item.round || item.round_name], ['الموسم', item.season]];
+    const facts = [['البطولة', leagueName(item) || leagueName(fallback)], ['الجولة', item.round || item.round_name], ['الملعب', item.venue?.name || item.stadium], ['الحكم', typeof item.referee === 'string' ? item.referee : item.referee?.name], ['التوقيت', item.date ? new Intl.DateTimeFormat('ar-EG', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Cairo' }).format(new Date(item.date)) : null], ['التاريخ', item.date ? new Intl.DateTimeFormat('ar-EG', { dateStyle: 'full', timeZone: 'Africa/Cairo' }).format(new Date(item.date)) : null]];
     return `<div class="match-facts">${facts.filter(x => x[1] !== undefined && x[1] !== null && x[1] !== '').map(([k, v]) => `<div><small>${k}</small><b>${esc(v)}</b></div>`).join('') || '<p class="muted">تفاصيل إضافية غير متاحة لهذه المباراة.</p>'}</div>`;
   }
   function eventRows(raw, item) {
@@ -181,70 +181,6 @@
     if (providerTeams.some(team => Array.isArray(team.statistics))) return providerTeams.map(team => `<div class="stats-team-block"><h4>${esc(team.team?.name || 'الفريق')}</h4>${(team.statistics || []).map(stat => `<div class="live-event"><span>${esc(stat.type || stat.key || 'إحصائية')}</span><b>${esc(stat.value ?? '—')}</b></div>`).join('')}</div>`).join('');
     return '<p class="muted">إحصائيات المباراة غير متاحة حتى الآن.</p>';
   }
-  const statLabels = { rating: 'التقييم', minutes: 'دقائق اللعب', minutes_played: 'دقائق اللعب', goals: 'الأهداف', assists: 'التمريرات الحاسمة', xg: 'الأهداف المتوقعة', xa: 'التمريرات المتوقعة', xg_and_xa: 'الأهداف والتمريرات المتوقعة', shots: 'التسديدات', shots_on_target: 'تسديدات على المرمى', touches: 'اللمسات', passes: 'التمريرات', accurate_passes: 'التمريرات الدقيقة', chances_created: 'الفرص المصنوعة', top_stats: 'أبرز الإحصائيات', defensive_actions: 'الإجراءات الدفاعية', expected_assists: 'التمريرات الحاسمة المتوقعة', tackles: 'التدخلات', interceptions: 'الاعتراضات', clearances: 'التشتيت', recoveries: 'استعادة الكرة', duels_won: 'الالتحامات الناجحة', saves: 'التصديات', yellow_cards: 'بطاقات صفراء', red_cards: 'بطاقات حمراء', key_passes: 'التمريرات المفتاحية', dribbles: 'المراوغات', fouls: 'الأخطاء', offsides: 'التسلل', rating_title: 'التقييم' };
-  function flattenStats(stats) {
-    const out = [], seen = new Set();
-    const add = (key, value) => {
-      if (value === null || value === undefined || value === '' || typeof value === 'boolean') return;
-      if (typeof value === 'object') {
-        if (value.value !== undefined) value = value.value;
-        else if (value.display_value !== undefined) value = value.display_value;
-        else if (value.total !== undefined) value = value.total;
-        else value = Object.values(value).filter(v => v !== null && v !== undefined).join(' / ');
-      }
-      const label = statLabels[String(key).toLowerCase()] || String(key).replaceAll('_', ' ');
-      const signature = `${label}:${value}`;
-      if (!seen.has(signature)) { seen.add(signature); out.push([label, value]); }
-    };
-    const walk = value => {
-      if (Array.isArray(value)) { value.forEach(walk); return; }
-      if (!value || typeof value !== 'object') return;
-      // PitchAPI typed metrics use { key: 'goals', integer: 2 } or
-      // { key: 'rating', double: 6.15 }. The old renderer treated the
-      // metadata fields as separate metrics, producing chips like
-      // "goals: key" and "integer: 0".
-      if (typeof value.key === 'string') {
-        const typed = ['integer', 'double', 'string', 'fractionWithPercentage', 'percentage', 'value', 'total', 'display_value'].find(k => Object.prototype.hasOwnProperty.call(value, k));
-        if (typed) { add(value.key, value[typed]); return; }
-      }
-      const metricKey = value.key || value.type || value.name || value.title;
-      if (metricKey && ('value' in value || 'total' in value || 'display_value' in value)) {
-        add(metricKey, value.value ?? value.display_value ?? value.total);
-        return;
-      }
-      for (const [key, child] of Object.entries(value)) {
-        if (['player','id','player_id','team_id','match_id','name','image_url','photo','shirt_number','team','league','grid','pos','position','number','key','type'].includes(key)) continue;
-        if (child && typeof child === 'object') walk(child);
-      }
-    };
-    walk(stats);
-    return out.slice(0, 18);
-  }
-
-  function playerStatsHtml(raw, matchId, lineups) {
-    const payload = raw?.data || raw || {};
-    const suppliedRaw = Array.isArray(payload) ? payload : Array.isArray(payload.players) ? payload.players : Array.isArray(payload.data) ? payload.data : rows(raw);
-    const supplied = suppliedRaw.flatMap(group => Array.isArray(group?.players) ? group.players.map(item => ({ ...item, team: item.team || group.team || null })) : [group]).map(row => {
-      if (row?.player && Array.isArray(row.statistics) && !row.stats) return { ...row, stats: row.statistics[0] || row.statistics };
-      return row;
-    });
-    const allPlayers = [];
-    for (const team of [lineups?.homeTeam, lineups?.awayTeam]) {
-      if (!team) continue;
-      for (const p of [...(team.initialLineup || []).flat(), ...(team.substitutes || [])]) allPlayers.push({ ...p, teamName: team.name });
-    }
-    const byId = new Map(), byName = new Map();
-    supplied.forEach(row => { const p = row.player || row; if (p.id || p.player_id) byId.set(p.id || p.player_id, row); if (p.name) byName.set(String(p.name).trim().toLowerCase(), row); });
-    const data = allPlayers.length ? allPlayers.map(p => byId.get(p.id) || byName.get(String(p.name || '').trim().toLowerCase()) || p) : supplied;
-    if (!data.length) return '<p class="muted">لم ينشر المصدر قائمة اللاعبين أو إحصاءاتهم لهذه المباراة بعد.</p>';
-    return `<div class="player-stats-note">يتم عرض كل لاعبي التشكيل المتاحين؛ وقد تظهر الإحصائيات كغير منشورة إذا لم يرسلها مزود البيانات.</div><div class="grid player-match-grid">${data.map(row => {
-      const p = row.player || row;
-      const statGroups = row.stats || row.groups || row.stat_groups || row.statistics || [row.top_stats, row.attack, row.defense, row.duels].filter(Boolean);
-      const stats = flattenStats(statGroups);
-      const playerTitle = p.id ? `<a href="player.html?id=${encodeURIComponent(p.id)}&matchId=${encodeURIComponent(matchId)}"><b>${esc(p.name || 'لاعب')}</b></a>` : `<b>${esc(p.name || 'لاعب')}</b>`;
-      return `<article class="panel player-stat-card">${playerTitle}${(row.teamName || row.team?.name) ? `<small>${esc(row.teamName || row.team.name)}</small>` : ''}<div class="muted" style="margin-top:8px">${stats.length ? stats.map(([k, v]) => `<span class="player-stat-chip">${esc(k)}: <b>${esc(v)}</b></span>`).join('') : '<span class="stats-unavailable">الإحصائيات الفردية غير منشورة من المصدر</span>'}</div></article>`;
-    }).join('')}</div>`;
-  }
   async function details(id) {
     const m = matches.find(x => String(idOf(x)) === String(id)); if (!m || !modal) return;
     const h = homeOf(m), a = awayOf(m);
@@ -253,12 +189,11 @@
     $('modal-body').innerHTML = '<div class="panel">جارٍ تحميل تفاصيل المباراة...</div>';
     modal.classList.add('open');
     try {
-      const [detailRaw, lineupsRaw, eventsRaw, statsRaw, playerStatsRaw, liveRaw] = await Promise.all([
+      const [detailRaw, lineupsRaw, eventsRaw, statsRaw, liveRaw] = await Promise.all([
         api(`/api/matches/${encodeURIComponent(id)}`).catch(() => null),
         api(`/api/lineups/${encodeURIComponent(id)}`).catch(() => null),
         api(`/api/events/${encodeURIComponent(id)}`).catch(() => null),
         api(`/api/statistics/${encodeURIComponent(id)}`).catch(() => null),
-        api(`/api/matches/${encodeURIComponent(id)}/players`).catch(() => null),
         category(m) === 'live' ? api(`/api/matches/${encodeURIComponent(id)}/live`).catch(() => null) : Promise.resolve(null)
       ]);
       const item = unwrap(detailRaw) || m, lineups = unwrap(lineupsRaw) || {}, liveData = unwrap(liveRaw) || null;
@@ -266,12 +201,14 @@
       const ev = eventRows(eventSource, item);
       const eventsHtml = ev.length ? ev.map(x => `<div class="live-event"><b>${esc(x.type)} · ${esc(x.player)}</b><small>${esc(x.minute)} ${esc(x.team)}${x.extra ? ` · ${esc(x.extra)}` : ''}</small></div>`).join('') : '<p class="muted">لا توجد أحداث مسجلة أو لم تُنشر بعد.</p>';
       const homeLine = lineups.homeTeam, awayLine = lineups.awayTeam;
-      const lineupsHtml = `<div class="lineups-pitches">${homeLine ? pitch(homeLine, 'home', id) : `<div class="lineup-box"><h4>${esc(teamName(homeOf(item)))}</h4><p class="muted">لم يتم الإعلان عن التشكيلة الرسمية بعد.</p></div>`}${awayLine ? pitch(awayLine, 'away', id) : `<div class="lineup-box"><h4>${esc(teamName(awayOf(item)))}</h4><p class="muted">لم يتم الإعلان عن التشكيلة الرسمية بعد.</p></div>`}</div>`;
+      const lineupsHtml = `<div class="lineup-team-switch"><button class="active" data-lineup-team="home" type="button">${esc(teamName(homeOf(item)))}</button><button data-lineup-team="away" type="button">${esc(teamName(awayOf(item)))}</button></div><div class="lineup-team-panel active" data-lineup-panel="home">${homeLine ? pitch(homeLine, 'home', id) : `<div class="lineup-box"><p class="muted">لم يتم الإعلان عن التشكيلة بعد.</p></div>`}</div><div class="lineup-team-panel" data-lineup-panel="away">${awayLine ? pitch(awayLine, 'away', id) : `<div class="lineup-box"><p class="muted">لم يتم الإعلان عن التشكيلة بعد.</p></div>`}</div>`;
       const matchScore = liveData?.score_home != null && liveData?.score_away != null ? `${liveData.score_home} - ${liveData.score_away}` : (item.state?.score?.current || score(m));
       const liveClock = liveData?.clock?.display ? ` · ${liveData.clock.display}` : '';
       const liveFreshness = liveData?.stale ? ' · بيانات آخر تحديث محفوظ' : '';
       const shownStats = liveData?.stats?.length ? { data: liveData } : statsRaw;
-      $('modal-body').innerHTML = `<div class="modal-hero"><div class="modal-team">${image(homeOf(item).logo || h.logo, teamName(homeOf(item)), '', h.id)}<span>${esc(teamName(homeOf(item)))}</span></div><div><div class="modal-score">${esc(matchScore)}</div><div class="muted">${esc(stateText(item))}${esc(liveClock)}${esc(liveFreshness)} · ${esc(time(m))}</div></div><div class="modal-team">${image(awayOf(item).logo || a.logo, teamName(awayOf(item)), '', a.id)}<span>${esc(teamName(awayOf(item)))}</span></div></div><section class="modal-section"><h3>معلومات المباراة</h3>${detailFacts(item, m)}</section><section class="modal-section"><h3>تشكيل الفريقين</h3>${lineupsHtml}</section><section class="modal-section"><h3>أحداث المباراة</h3>${eventsHtml}</section><section class="modal-section"><h3>إحصائيات الفريقين</h3>${statsHtml(shownStats)}</section><section class="modal-section"><h3>إحصائيات اللاعبين</h3>${playerStatsHtml(playerStatsRaw, id, lineups)}</section>`;
+      $('modal-body').innerHTML = `<div class="modal-hero match-screen-hero"><div class="modal-team">${image(homeOf(item).logo || h.logo, teamName(homeOf(item)), '', h.id)}<span>${esc(teamName(homeOf(item)))}</span></div><div><div class="modal-score">${esc(matchScore)}</div><div class="muted">${esc(stateText(item))}${esc(liveClock)}${esc(liveFreshness)}<br>${esc(time(m))}</div></div><div class="modal-team">${image(awayOf(item).logo || a.logo, teamName(awayOf(item)), '', a.id)}<span>${esc(teamName(awayOf(item)))}</span></div></div><nav class="match-screen-tabs" role="tablist"><button class="match-screen-tab active" data-match-tab="details" type="button">التفاصيل</button><button class="match-screen-tab" data-match-tab="lineups" type="button">التشكيل المتوقع</button><button class="match-screen-tab" data-match-tab="events" type="button">الأحداث</button><button class="match-screen-tab" data-match-tab="stats" type="button">إحصائيات الفريقين</button></nav><section class="match-screen-panel active" data-match-panel="details"><h3>تفاصيل المباراة</h3>${detailFacts(item, m)}</section><section class="match-screen-panel" data-match-panel="lineups"><h3>التشكيلات</h3>${lineupsHtml}</section><section class="match-screen-panel" data-match-panel="events"><h3>أحداث المباراة</h3>${eventsHtml}</section><section class="match-screen-panel" data-match-panel="stats"><h3>إحصائيات الفريقين</h3>${statsHtml(shownStats)}</section>`;
+      $('modal-body').querySelectorAll('[data-match-tab]').forEach(button => button.addEventListener('click', () => { const key = button.dataset.matchTab; $('modal-body').querySelectorAll('[data-match-tab]').forEach(x => x.classList.toggle('active', x === button)); $('modal-body').querySelectorAll('[data-match-panel]').forEach(x => x.classList.toggle('active', x.dataset.matchPanel === key)); }));
+      $('modal-body').querySelectorAll('[data-lineup-team]').forEach(button => button.addEventListener('click', () => { const key = button.dataset.lineupTeam; $('modal-body').querySelectorAll('[data-lineup-team]').forEach(x => x.classList.toggle('active', x === button)); $('modal-body').querySelectorAll('[data-lineup-panel]').forEach(x => x.classList.toggle('active', x.dataset.lineupPanel === key)); }));
       hydrateTeamLogos($('modal-body'));
     } catch (e) { $('modal-body').innerHTML = `<div class="panel">تعذر تحميل التفاصيل: ${esc(e.message)}</div>`; }
   }

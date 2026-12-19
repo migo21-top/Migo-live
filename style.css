@@ -441,3 +441,45 @@ main{min-height:calc(100vh - 150px)}
 .live-league{display:inline-flex;align-items:center;gap:7px;min-width:0}
 .live-league-logo{width:22px;height:22px;object-fit:contain;flex:0 0 22px}
 .league-logo-placeholder{display:inline-block;flex:0 0 22px;width:22px;height:22px}
+
+
+/* Match screen: mobile-first layout inspired by modern football match apps */
+.match-screen-hero{border:0;border-radius:0;background:radial-gradient(ellipse at 18% 50%,rgba(125,32,53,.22),transparent 42%),radial-gradient(ellipse at 82% 50%,rgba(25,104,76,.2),transparent 42%);padding:30px 10px 24px;margin:0 -2px 0}
+.match-screen-hero .modal-team img{width:76px;height:76px;background:transparent;padding:0;border-radius:50%}
+.match-screen-hero .modal-team{font-size:14px}
+.match-screen-hero .modal-score{font-size:30px;color:#f4f7ff}
+.match-screen-tabs{display:flex;overflow-x:auto;gap:0;margin:0 -24px 18px;padding:0 14px;border-bottom:1px solid rgba(255,255,255,.1);scrollbar-width:none}
+.match-screen-tabs::-webkit-scrollbar{display:none}
+.match-screen-tab{flex:0 0 auto;min-height:54px;padding:0 17px;border:0;border-bottom:3px solid transparent;background:transparent;color:#8c95a8;font-size:13px;font-weight:800;cursor:pointer}
+.match-screen-tab.active{color:#42d5bd;border-bottom-color:#42d5bd}
+.match-screen-panel{display:none;min-height:260px;padding:14px 0 22px}
+.match-screen-panel.active{display:block}
+.match-screen-panel>h3{margin:5px 0 18px;font-size:16px}
+.match-screen-panel .modal-section{border:0;background:transparent;padding:0}
+.match-screen-panel .match-facts{grid-template-columns:1fr;gap:9px}
+.match-screen-panel .match-facts>div{min-height:64px;display:grid;grid-template-columns:minmax(95px,.8fr) 1.2fr;align-items:center;padding:13px 16px;border:0;border-radius:14px;background:#171d2b}
+.match-screen-panel .match-facts small{font-size:13px}
+.match-screen-panel .match-facts b{font-size:14px}
+.lineup-team-switch{display:grid;grid-template-columns:1fr 1fr;gap:5px;padding:5px;margin:4px 0 18px;border-radius:999px;background:#171d2b}
+.lineup-team-switch button{min-height:48px;border:0;border-radius:999px;background:transparent;color:#8790a3;font-weight:800;cursor:pointer}
+.lineup-team-switch button.active{background:#35d2b8;color:#10222a}
+.lineup-team-panel{display:none}
+.lineup-team-panel.active{display:block}
+.lineup-team-panel .bayern-lineup{padding:0;border:0;background:transparent}
+.lineup-team-panel .pitch-heading{margin:0 0 12px}
+.lineup-team-panel .bayern-pitch{height:clamp(480px,125vw,650px);border:0;border-radius:0}
+.modal-top{border:0;padding:0 0 8px}
+@media(max-width:700px){
+ .modal-backdrop{padding:0;align-items:stretch;background:#0c101b;backdrop-filter:none}
+ .modal-card{width:100%;height:100dvh;max-height:100dvh;overflow-y:auto;border:0;border-radius:0;padding:14px 18px 30px;background:#0c101b;box-shadow:none}
+ .modal-top{position:sticky;top:0;z-index:5;background:#0c101b;padding:5px 0 10px}
+ .modal-top .eyebrow{font-size:11px}
+ .modal-top h2{font-size:14px!important}
+ .modal-top .btn{min-height:34px;padding:5px 10px;font-size:11px}
+ .match-screen-hero{margin:0 -18px;padding:23px 14px 20px}
+ .match-screen-hero .modal-team img{width:64px;height:64px}
+ .match-screen-tabs{margin-inline:-18px;padding-inline:8px}
+ .match-screen-tab{padding-inline:14px}
+ .match-screen-panel .match-facts>div{grid-template-columns: minmax(85px,.8fr) 1.2fr}
+ .lineup-team-panel .bayern-pitch{height:clamp(460px,132vw,590px)}
+}
