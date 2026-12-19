@@ -18,7 +18,7 @@ const DOMESTIC_CUPS = [
   { country: 'Italy', names: ['Coppa Italia'] },
   { country: 'France', names: ['Coupe de France'] },
   { country: 'Egypt', names: ['Cup', 'Egypt Cup', 'Egyptian Cup'] },
-  { country: 'Saudi Arabia', names: ["King's Cup", 'Kings Cup', 'King Cup'] }
+  { country: 'Saudi-Arabia', names: ["King's Cup", 'Kings Cup', 'King Cup'] }
 ];
 const UEFA_COMPETITIONS = [
   { test: /champions league/i, label: 'دوري أبطال أوروبا' },
@@ -329,16 +329,21 @@ function supportedLeagues(catalogue) {
 
 async function getDomesticCupLeagues(key, season, ctx) {
   if (!key) return [];
+  const normalize = value => String(value || '').toLowerCase().replace(/[’']/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
   const lists = await Promise.all(DOMESTIC_CUPS.map(async spec => {
     try {
       const body = await footballUpstream(`/leagues?country=${encodeURIComponent(spec.country)}&season=${season}`, key, ctx, 86400);
       const rows = Array.isArray(body.response) ? body.response : [];
-      return rows.filter(row => spec.names.some(name => String(row.league?.name || '').toLowerCase() === name.toLowerCase()))
-        .map(row => ({ id: `af_${row.league.id}`, apiFootballId: row.league.id, name: row.league.name, label: spec.country === 'Egypt' && /^cup$/i.test(row.league.name) ? 'كأس مصر' : row.league.name, country_name: spec.country, country_code: row.country?.code || '', group: 'الكؤوس المحلية', featured: true, source: 'API-Football', season }));
+      return rows.filter(row => spec.names.some(name => normalize(row.league?.name) === normalize(name)))
+        .map(row => ({ id: `af_${row.league.id}`, apiFootballId: row.league.id, name: row.league.name,
+          label: spec.country === 'Egypt' && /^cup$/i.test(row.league.name) ? 'كأس مصر' :
+            spec.country === 'Saudi-Arabia' ? 'كأس خادم الحرمين الشريفين' : row.league.name,
+          country_name: spec.country === 'Saudi-Arabia' ? 'السعودية' : spec.country,
+          country_code: row.country?.code || '', group: 'الكؤوس المحلية', featured: true, source: 'API-Football', season }));
     } catch { return []; }
   }));
-  // API-Football is the fallback source for Egypt's league and CAF club competitions
-  // when they are absent from the PitchAPI catalogue.
+  // Search CAF as a competition family rather than searching the full title;
+  // API-Football's search parameter is a fuzzy name/country lookup.
   const extras = await Promise.all([
     (async () => {
       try {
@@ -347,13 +352,15 @@ async function getDomesticCupLeagues(key, season, ctx) {
           .map(row => ({ id: `af_${row.league.id}`, apiFootballId: row.league.id, name: row.league.name, label: 'الدوري المصري الممتاز', country_name: 'مصر', country_code: row.country?.code || 'EG', group: 'الدوريات', featured: true, source: 'API-Football', season }));
       } catch { return []; }
     })(),
-    ...['CAF Champions League', 'CAF Confederation Cup'].map(async name => {
+    (async () => {
       try {
-        const body = await footballUpstream(`/leagues?search=${encodeURIComponent(name)}&season=${season}`, key, ctx, 86400);
-        return (body.response || []).filter(row => String(row.league?.name || '').toLowerCase() === name.toLowerCase())
-          .map(row => ({ id: `af_${row.league.id}`, apiFootballId: row.league.id, name: row.league.name, label: name === 'CAF Champions League' ? 'دوري أبطال أفريقيا' : 'كأس الكونفدرالية الأفريقية', country_name: 'أفريقيا', country_code: 'CAF', group: 'بطولات أفريقيا', featured: true, source: 'API-Football', season }));
+        const body = await footballUpstream(`/leagues?search=CAF&season=${season}`, key, ctx, 86400);
+        return (body.response || []).filter(row => /^CAF (Champions League|Confederation Cup)$/i.test(String(row.league?.name || '')))
+          .map(row => ({ id: `af_${row.league.id}`, apiFootballId: row.league.id, name: row.league.name,
+            label: /^CAF Champions League$/i.test(row.league.name) ? 'دوري أبطال أفريقيا' : 'كأس الكونفدرالية الأفريقية',
+            country_name: 'أفريقيا', country_code: 'CAF', group: 'بطولات أفريقيا', featured: true, source: 'API-Football', season }));
       } catch { return []; }
-    })
+    })()
   ]);
   return [...lists.flat(), ...extras.flat()].filter((item, index, all) => all.findIndex(x => x.id === item.id) === index);
 }
