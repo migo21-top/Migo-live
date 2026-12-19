@@ -204,12 +204,12 @@ function playerImageUrl(...sources) {
     const value = queue.shift();
     if (!value || typeof value !== 'object' || seen.has(value)) continue;
     seen.add(value);
-    for (const key of ['image_url','photo_url','photoUrl','imageUrl','avatar_url','avatar','photo','image','url','src']) {
+    for (const key of ['image_url','photo_url','photoUrl','imageUrl','avatar_url','avatar','photo','image','picture','logo','url','src','original','large','default']) {
       const candidate = value[key];
       if (typeof candidate === 'string' && /^https?:\/\//i.test(candidate)) return candidate;
       if (candidate && typeof candidate === 'object') queue.push(candidate);
     }
-    for (const key of ['player','profile','data','images','media','picture']) if (value[key] && typeof value[key] === 'object') queue.push(value[key]);
+    for (const key of ['player','profile','data','images','media','picture','photos','avatar']) if (value[key] && typeof value[key] === 'object') queue.push(value[key]);
   }
   return null;
 }

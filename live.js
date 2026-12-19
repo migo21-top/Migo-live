@@ -188,8 +188,8 @@
     const card = p => {
       const person = p.player && typeof p.player === 'object' ? p.player : p;
       const number = p.number ?? p.shirt_number ?? person.number ?? person.shirt_number ?? '—';
-      const photoValue = p.image_url || p.photo_url || p.photo || p.image || p.avatar || person.image_url || person.photo_url || person.photo || person.image || person.avatar || person.photoUrl || person.imageUrl || '';
-      const photoUrl = typeof photoValue === 'string' ? photoValue : (photoValue?.url || photoValue?.src || photoValue?.original || '');
+      const photoValue = p.image_url || p.photo_url || p.photoUrl || p.imageUrl || p.avatar_url || p.photo || p.image || p.avatar || p.picture || p.media || person.image_url || person.photo_url || person.photoUrl || person.imageUrl || person.photo || person.image || person.avatar || person.picture || person.media || ''; 
+      const photoUrl = typeof photoValue === 'string' ? photoValue : (photoValue?.url || photoValue?.src || photoValue?.original || photoValue?.large || photoValue?.default || '');
       const avatar = photoUrl
         ? `<img class="bayern-player-photo" src="${esc(photoUrl)}" alt="" loading="eager" decoding="async" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'bayern-shirt-number',textContent:${JSON.stringify(String(number))}}))">`
         : `<span class="bayern-shirt-number">${esc(number)}</span>`;
@@ -285,6 +285,7 @@
     return '<p class="muted">إحصائيات المباراة غير متاحة حتى الآن.</p>';
   }
   async function details(id) {
+    clearInterval(window.__migoMatchRefresh);
     const m = matches.find(x => String(idOf(x)) === String(id)); if (!m || !modal) return;
     const h = homeOf(m), a = awayOf(m);
     $('modal-title').textContent = `${teamName(h)} ضد ${teamName(a)}`;
@@ -348,7 +349,8 @@
             ['تاريخ الميلاد', player.birth_date || player.date_of_birth || player.birth?.date],
             ['رقم القميص', player.number || player.shirt_number]
           ];
-          const photoUrl = player.image_url || player.photo || player.image || '';
+          const photoValue = player.image_url || player.photo_url || player.photoUrl || player.imageUrl || player.avatar_url || player.photo || player.image || player.avatar || player.picture || player.media || '';
+          const photoUrl = typeof photoValue === 'string' ? photoValue : (photoValue?.url || photoValue?.src || photoValue?.original || photoValue?.large || '');
           const photo = photoUrl ? `<img src="${esc(photoUrl)}" alt="" class="lineup-profile-photo" onerror="this.hidden=true">` : '';
           panel.innerHTML = `<div class="lineup-profile-head">${photo}<div><b>${esc(player.name || player.full_name || playerButton.dataset.playerName)}</b><small>البيانات الأساسية من PitchAPI</small></div><button type="button" class="lineup-profile-close" aria-label="إغلاق">✕</button></div><div class="lineup-profile-facts">${facts.filter(x => x[1] !== null && x[1] !== undefined && x[1] !== '').map(([k,v]) => `<div><small>${esc(k)}</small><b>${esc(v)}</b></div>`).join('') || '<p class="muted">لا توجد بيانات إضافية متاحة لهذا اللاعب في المصدر.</p>'}</div>`;
           panel.querySelector('.lineup-profile-close')?.addEventListener('click', () => { panel.hidden = true; });
@@ -358,11 +360,37 @@
       if (tabs) tabs.scrollLeft = 0;
       if (modalCard) modalCard.scrollTop = 0;
       hydrateTeamLogos($('modal-body'));
+      // Refresh score, events and statistics automatically while this match is open.
+      if (category(m) === 'live') {
+        const refreshLiveMatch = async () => {
+          if (!modal.classList.contains('open') || String($('modal-title').textContent) !== `${teamName(h)} ضد ${teamName(a)}`) return;
+          const [liveUpdate, eventsUpdate, statsUpdate, matchUpdate] = await Promise.all([
+            api(`/api/matches/${encodeURIComponent(id)}/live`).catch(() => null),
+            api(`/api/events/${encodeURIComponent(id)}`).catch(() => null),
+            api(`/api/statistics/${encodeURIComponent(id)}`).catch(() => null),
+            api(`/api/matches/${encodeURIComponent(id)}`).catch(() => null)
+          ]);
+          const liveValue = unwrap(liveUpdate) || {};
+          const latestMatch = unwrap(matchUpdate) || m;
+          const scoreValue = liveScoreValue(liveUpdate) || score(latestMatch);
+          const scoreNode = $('modal-body').querySelector('.modal-score');
+          if (scoreNode && scoreValue) scoreNode.textContent = scoreValue;
+          const eventSourceLatest = liveValue.events?.length ? { data: liveValue.events } : eventsUpdate;
+          const eventPanel = $('modal-body').querySelector('[data-match-panel="events"]');
+          if (eventPanel && eventsUpdate) eventPanel.innerHTML = `<h3>أحداث المباراة</h3>${eventsHtmlForHalves(eventRows(eventSourceLatest, latestMatch))}`;
+          const statsPanel = $('modal-body').querySelector('[data-match-panel="stats"]');
+          if (statsPanel && (statsUpdate || liveValue.stats)) statsPanel.innerHTML = `<h3>إحصائيات الفريقين</h3>${statsHtml(liveValue.stats?.length ? { data: liveValue } : statsUpdate)}`;
+          // Keep the visible match card in sync as well.
+          const card = list.querySelector(`.live-match[data-id="${CSS.escape(String(id))}"] [data-live-score]`);
+          if (card && scoreValue) card.textContent = scoreValue;
+        };
+        window.__migoMatchRefresh = setInterval(refreshLiveMatch, 15000);
+      }
     } catch (e) { $('modal-body').innerHTML = `<div class="panel">تعذر تحميل التفاصيل: ${esc(e.message)}</div>`; }
   }
-  $('modal-close').addEventListener('click', () => modal.classList.remove('open'));
-  modal.addEventListener('click', e => { if (e.target === modal) modal.classList.remove('open'); });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') modal.classList.remove('open'); });
+  $('modal-close').addEventListener('click', () => { clearInterval(window.__migoMatchRefresh); modal.classList.remove('open'); });
+  modal.addEventListener('click', e => { if (e.target === modal) { clearInterval(window.__migoMatchRefresh); modal.classList.remove('open'); } });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') { clearInterval(window.__migoMatchRefresh); modal.classList.remove('open'); } });
   $('prev-day').addEventListener('click', () => { const d = new Date((date.value || today()) + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() - 1); date.value = d.toISOString().slice(0, 10); load(); });
   $('next-day').addEventListener('click', () => { const d = new Date((date.value || today()) + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + 1); date.value = d.toISOString().slice(0, 10); load(); });
   $('today-btn').addEventListener('click', () => { date.value = today(); load(); });
