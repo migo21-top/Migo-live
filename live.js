@@ -2,7 +2,7 @@
   const $ = id => document.getElementById(id), list = $('live-matches');
   if (!list) return;
   const date = $('live-date'), team = $('filter-team'), league = $('filter-league'), country = $('filter-country'), sort = $('sort-matches'), status = $('api-status'), error = $('live-error'), more = $('load-more-btn'), modal = $('match-modal');
-  let matches = [], activeTab = 'all', shown = 18, auto = false, timer = null, requestSeq = 0;
+  let matches = [], competitionCatalog = [], activeTab = 'all', shown = 18, auto = false, timer = null, requestSeq = 0;
   const teamLogoCache = new Map();
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const rows = x => Array.isArray(x) ? x : Array.isArray(x?.data) ? x.data : Array.isArray(x?.results) ? x.results : [];
@@ -54,22 +54,24 @@
     placeholders.forEach(node => { const logo = teamLogoCache.get(node.dataset.teamId); if (logo) { const img = document.createElement('img'); img.src = logo; img.alt = ''; img.loading = 'lazy'; img.onerror = () => img.replaceWith(Object.assign(document.createElement('span'), { className: 'team-logo-fallback', textContent: '⚽' })); node.replaceWith(img); } });
   }
   function fillSelect(el, first, items, valueFn, labelFn, current) { el.innerHTML = `<option value="">${first}</option>` + items.map(x => `<option value="${esc(valueFn(x))}">${esc(labelFn(x))}</option>`).join(''); if (items.some(x => String(valueFn(x)) === current)) el.value = current; }
-  // Build filters from the fixtures actually returned for the selected Cairo day.
-  // This prevents yesterday's/season-wide catalogue options from leaving the
-  // user with leagues that have no matches on the selected date.
+  // Populate the competition selector from the full provider catalogue, not
+  // only competitions that happen to have a fixture on the selected date.
   function loadOptionsForDay(dayMatches) {
     const oldL = String(league.value || ''), oldC = String(country.value || '');
-    const leagues = [...new Map(dayMatches.map(m => {
+    const fromMatches = dayMatches.map(m => {
       const id = leagueId(m);
-      return id ? [id, { id, name: leagueName(m) || 'بطولة غير محددة', group: m.league?.group || '' }] : null;
+      return id ? { id, name: leagueName(m) || 'بطولة غير محددة', group: m.league?.group || '', countryCode: countryCode(m), countryName: countryName(m) } : null;
+    }).filter(Boolean);
+    const catalogue = competitionCatalog.length ? competitionCatalog : fromMatches;
+    const leagues = [...new Map([...catalogue, ...fromMatches].map(x => [String(x.id), x])).values()]
+      .sort((a,b) => String(a.name || a.label || '').localeCompare(String(b.name || b.label || ''), 'ar'));
+    const countries = [...new Map(leagues.map(x => {
+      const code = String(x.countryCode || x.country_code || x.countryName || x.country_name || '');
+      const name = String(x.countryName || x.country_name || code);
+      return code ? [code, { code, name }] : null;
     }).filter(Boolean)).values()].sort((a,b) => a.name.localeCompare(b.name, 'ar'));
-    const countries = [...new Map(dayMatches.map(m => {
-      const code = countryCode(m), name = countryName(m);
-      return code || name ? [code || name, { code: code || name, name: name || code }] : null;
-    }).filter(Boolean)).values()].sort((a,b) => a.name.localeCompare(b.name, 'ar'));
-    fillSelect(league, `كل دوريات اليوم (${leagues.length})`, leagues, x => x.id, x => `${x.group ? x.group + ' · ' : ''}${x.name}`, oldL);
-    fillSelect(country, `كل الدول اليوم (${countries.length})`, countries, x => x.code, x => x.name, oldC);
-    // If the previous selection is not present today, reset to all today's leagues.
+    fillSelect(league, `كل البطولات (${leagues.length})`, leagues, x => x.id, x => `${x.group ? x.group + ' · ' : ''}${x.name || x.label}`, oldL);
+    fillSelect(country, `كل الدول (${countries.length})`, countries, x => x.code, x => x.name, oldC);
     if (oldL && !leagues.some(x => String(x.id) === oldL)) league.value = '';
     if (oldC && !countries.some(x => String(x.code) === oldC)) country.value = '';
   }
@@ -79,8 +81,15 @@
       const health = await api('/api/health');
       if (!health.configured) throw Error('مفتاح PitchAPI غير مضبوط في Cloudflare باسم PITCHAPI_KEY.');
       const d = date.value || today();
-      const p = await api(`/api/matches?date=${encodeURIComponent(d)}&timezone=Africa%2FCairo`);
+      const [p, catalogueRaw] = await Promise.all([
+        api(`/api/matches?date=${encodeURIComponent(d)}&timezone=Africa%2FCairo`),
+        api('/api/leagues').catch(() => null)
+      ]);
       const all = rows(p); if (seq !== requestSeq) return; matches = all;
+      competitionCatalog = rows(catalogueRaw).map(x => ({
+        id: x.id, name: x.name || x.originalName || 'بطولة غير محددة', group: x.group || '',
+        countryCode: x.countryCode || '', countryName: x.countryName || ''
+      })).filter(x => x.id);
       loadOptionsForDay(matches);
       shown = 18; render();
       status.textContent = `PitchAPI · ${matches.length} مباراة · ${p.meta?.catalogueCompetitions || 'كل البطولات المتاحة'} بطولة · توقيت القاهرة`;
@@ -111,13 +120,13 @@
     };
     let field;
     if (allHaveCoordinates) {
-      // PitchAPI coordinates are exact normalized formation slots. Keep each
-      // player's own slot instead of rebuilding rows from guessed formation roles.
-      // Flip only the vertical axis when the known goalkeeper is at the top.
-      const invertY = keeper ? Number(keeper.pitch_y) < 0.5 : false;
+      // Rotate the source coordinate plane 90 degrees: provider depth becomes
+      // the vertical axis, so the broad end of the formation sits at the bottom.
+      // Keep every player's exact source slot; only rotate, never reclassify.
+      const invertY = keeper ? Number(keeper.pitch_x) < 0.5 : false;
       const positioned = players.map(p => {
-        const x = 5 + Number(p.pitch_x) * 90;
-        const rawY = Number(p.pitch_y);
+        const x = 5 + (1 - Number(p.pitch_y)) * 90;
+        const rawY = Number(p.pitch_x);
         const y = 7 + (invertY ? 1 - rawY : rawY) * 86;
         return `<div class="bayern-lineup-slot" style="left:${x.toFixed(2)}%;top:${y.toFixed(2)}%">${card(p)}</div>`;
       }).join('');

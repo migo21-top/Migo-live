@@ -346,16 +346,21 @@ async function getDomesticCupLeagues(key, season, ctx) {
   const wantedCups = new Set(['fa cup', 'efl cup', 'league cup', 'copa del rey', 'dfb pokal', 'coppa italia', 'coupe de france', 'cup', 'egypt cup', 'egyptian cup', "king s cup", 'kings cup', 'king cup']);
   const domestic = cupRows.filter(row => {
     const name = normalize(row.league?.name);
-    const country = String(row.country?.name || row.league?.country || '').toLowerCase();
-    const egyptCup = wantedCups.has(name) && /egypt/.test(country);
-    const saudiCup = /^(king s cup|kings cup|king cup)$/.test(name) && /saudi/.test(country);
-    const euroCup = wantedCups.has(name) && !/egypt|saudi/.test(country);
+    const country = normalize(row.country?.name || row.league?.country || '');
+    const countryCode = String(row.country?.code || row.league?.country_code || '').toUpperCase();
+    const isEgypt = /egypt/.test(country) || ['EG', 'EGY'].includes(countryCode);
+    const isSaudi = /saudi/.test(country) || ['SA', 'SAU', 'KSA'].includes(countryCode);
+    const egyptCup = isEgypt && (wantedCups.has(name) || /(?:^| )egypt(?:ian)? cup$/.test(name) || name === 'cup');
+    // API-Football has returned the Saudi competition under slightly different
+    // punctuation/name variants; match the official King's Cup by country + name.
+    const saudiCup = isSaudi && /(?:^| )(?:king s cup|kings cup|king cup)$/.test(name);
+    const euroCup = wantedCups.has(name) && !isEgypt && !isSaudi;
     return egyptCup || saudiCup || euroCup;
   }).map(row => {
     const name = String(row.league?.name || 'Cup');
     const country = String(row.country?.name || row.league?.country || '');
     const normalized = normalize(name);
-    const label = /egypt/.test(country) ? 'كأس مصر' : /saudi/.test(country) ? 'كأس خادم الحرمين الشريفين' : name;
+    const label = /egypt/i.test(country) ? 'كأس مصر' : /saudi/i.test(country) || /(?:^| )(?:king s cup|kings cup|king cup)$/.test(normalized) ? 'كأس خادم الحرمين الشريفين' : name;
     return { id: `af_${row.league.id}`, apiFootballId: row.league.id, name, label,
       country_name: /egypt/.test(country) ? 'مصر' : /saudi/.test(country) ? 'السعودية' : country,
       country_code: row.country?.code || '', group: 'الكؤوس المحلية', featured: true, source: 'API-Football', season };
