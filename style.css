@@ -530,3 +530,5 @@ main{min-height:calc(100vh - 150px)}
 .pitch-zoom-content{width:100%;zoom:1;transform-origin:top center}
 .pitch-zoom-content .bayern-pitch{width:100%}
 @media(max-width:700px){.match-event-half{padding:11px;margin-bottom:15px}.match-event-card{grid-template-columns:44px minmax(0,1fr);gap:9px;padding:10px 2px}.match-event-copy b{font-size:13px}.pitch-zoom-tools button{min-height:40px;min-width:46px}.pitch-zoom-viewport{margin-inline:-2px;width:calc(100% + 4px)}}
+
+.bayern-player-number{display:inline-block;direction:ltr;margin-inline-end:3px;font-weight:900;color:#ffe08a}

@@ -14,6 +14,8 @@
   const awayOf = m => m?.awayTeam || m?.away_team || {};
   const teamName = t => typeof t === 'string' ? t : (t?.name || t?.shortName || t?.displayName || 'غير معروف');
   const leagueName = m => m?.league?.name || m?.competition?.name || m?.leagueName || '';
+  const leagueStage = m => { const l = m?.league || m?.competition || {}; const value = l.group || l.division || l.tier || l.level || l.category || l.type || l.sub_name || l.shortName || l.short_name || m?.league_group || m?.league_tier || m?.division || ''; return typeof value === 'object' ? (value.name || value.label || '') : String(value || ''); };
+  const leagueLabel = m => [leagueName(m), leagueStage(m)].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join(' · ');
   const leagueId = m => String(m?.league?.id ?? m?.competition?.id ?? m?.league?.name ?? m?.leagueName ?? '');
   const leagueLogo = m => m?.league?.image_url || m?.competition?.image_url || '';
   const leagueLogoMarkup = m => leagueLogo(m) ? `<img class="live-league-logo" src="${esc(leagueLogo(m))}" alt="" loading="lazy">` : '<span class="league-logo-placeholder"></span>';
@@ -97,7 +99,7 @@
     const a = filtered();
     if (!a.length) { list.innerHTML = `<div class="panel live-empty"><strong>لا توجد مباريات في هذا اليوم أو بهذه الفلاتر.</strong><p class="muted">جرّب اختيار تاريخ آخر أو غيّر البطولة. عدم ظهور مباراة لا يعني أن البطولة غير مدعومة.</p></div>`; more.hidden = true; return; }
     const page = a.slice(0, shown);
-    list.innerHTML = page.map(m => { const h = homeOf(m), v = awayOf(m), c = category(m), st = stateText(m); return `<article class="live-match" data-id="${esc(idOf(m))}" data-live="${c === 'live' ? '1' : '0'}" tabindex="0" role="button"><div class="live-match-head"><span class="live-league">${leagueLogoMarkup(m)}${esc(leagueName(m) || 'بطولة غير محددة')} · ${esc(time(m))}</span><span class="live-badge ${c === 'live' ? 'is-live' : c === 'finished' ? 'is-finished' : ''}">${c === 'live' ? '● ' : ''}${esc(st)}</span></div><div class="live-score"><div class="live-team">${image(h.logo, teamName(h), '', h.id)}<span>${esc(teamName(h))}</span></div><strong data-live-score>${esc(score(m))}</strong><div class="live-team">${image(v.logo, teamName(v), '', v.id)}<span>${esc(teamName(v))}</span></div></div><div class="muted" style="text-align:center;margin-top:10px">اضغط لعرض التفاصيل</div></article>`; }).join('');
+    list.innerHTML = page.map(m => { const h = homeOf(m), v = awayOf(m), c = category(m), st = stateText(m); return `<article class="live-match" data-id="${esc(idOf(m))}" data-live="${c === 'live' ? '1' : '0'}" tabindex="0" role="button"><div class="live-match-head"><span class="live-league">${leagueLogoMarkup(m)}${esc(leagueLabel(m) || 'بطولة غير محددة')} · ${esc(time(m))}</span><span class="live-badge ${c === 'live' ? 'is-live' : c === 'finished' ? 'is-finished' : ''}">${c === 'live' ? '● ' : ''}${esc(st)}</span></div><div class="live-score"><div class="live-team">${image(h.logo, teamName(h), '', h.id)}<span>${esc(teamName(h))}</span></div><strong data-live-score>${esc(score(m))}</strong><div class="live-team">${image(v.logo, teamName(v), '', v.id)}<span>${esc(teamName(v))}</span></div></div><div class="muted" style="text-align:center;margin-top:10px">اضغط لعرض التفاصيل</div></article>`; }).join('');
     more.hidden = a.length <= shown; more.textContent = `عرض المزيد (${page.length} من ${a.length})`;
     hydrateTeamLogos(list);
     hydrateLiveScores(list);
@@ -130,7 +132,7 @@
     };
     const leagues = [...new Map(dayMatches.filter(m => !isIsraeli(m)).map(m => {
       const id = leagueId(m);
-      return id ? [String(id), { id, name: leagueName(m) || 'بطولة غير محددة', group: m.league?.group || '', countryCode: countryCode(m), countryName: countryName(m) }] : null;
+      return id ? [String(id), { id, name: leagueName(m) || 'بطولة غير محددة', group: leagueStage(m), countryCode: countryCode(m), countryName: countryName(m) }] : null;
     }).filter(Boolean)).values()]
       .sort((a,b) => String(a.name || '').localeCompare(String(b.name || ''), 'ar'));
     const countries = [...new Map(leagues.map(x => {
@@ -138,7 +140,7 @@
       const name = String(x.countryName || code);
       return code ? [code, { code, name }] : null;
     }).filter(Boolean)).values()].sort((a,b) => a.name.localeCompare(b.name, 'ar'));
-    fillSelect(league, `بطولات هذا اليوم (${leagues.length})`, leagues, x => x.id, x => `${x.group ? x.group + ' · ' : ''}${x.name}`, oldL);
+    fillSelect(league, `بطولات هذا اليوم (${leagues.length})`, leagues, x => x.id, x => `${x.name}${x.group && !x.name.toLowerCase().includes(x.group.toLowerCase()) ? ' · ' + x.group : ''}`, oldL);
     fillSelect(country, `دول هذا اليوم (${countries.length})`, countries, x => x.code, x => x.name, oldC);
     if (oldL && !leagues.some(x => String(x.id) === oldL)) league.value = '';
     if (oldC && !countries.some(x => String(x.code) === oldC)) country.value = '';
@@ -172,13 +174,17 @@
     const allHaveCoordinates = players.every(validCoordinate);
     const keeper = players.find(p => p.role === 'goalkeeper');
     const card = p => {
-      const number = p.number ?? '—';
-      const avatar = p.image_url
-        ? `<img class="bayern-player-photo" src="${esc(p.image_url)}" alt="" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'bayern-shirt-number',textContent:${JSON.stringify(String(number))}}))">`
+      const person = p.player && typeof p.player === 'object' ? p.player : p;
+      const number = p.number ?? p.shirt_number ?? person.number ?? person.shirt_number ?? '—';
+      const photoUrl = p.image_url || p.photo_url || p.photo || p.image || person.image_url || person.photo_url || person.photo || person.image || '';
+      const avatar = photoUrl
+        ? `<img class="bayern-player-photo" src="${esc(photoUrl)}" alt="" loading="eager" decoding="async" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'bayern-shirt-number',textContent:${JSON.stringify(String(number))}}))">`
         : `<span class="bayern-shirt-number">${esc(number)}</span>`;
-      const name = esc(p.name || 'لاعب');
-      const content = `<span class="bayern-player-avatar">${avatar}</span><span class="bayern-player-name">${name}</span>`;
-      return p.id ? `<button class="bayern-player lineup-player-profile" type="button" data-player-id="${esc(p.id)}" data-player-name="${name}" title="عرض بيانات ${name}">${content}</button>` : `<span class="bayern-player">${content}</span>`;
+      const playerName = p.name || p.full_name || person.name || person.full_name || 'لاعب';
+      const name = esc(playerName);
+      const playerId = p.id ?? person.id;
+      const content = `<span class="bayern-player-avatar">${avatar}</span><span class="bayern-player-name"><b class="bayern-player-number">${esc(number)}</b> ${name}</span>`;
+      return playerId ? `<button class="bayern-player lineup-player-profile" type="button" data-player-id="${esc(playerId)}" data-player-name="${name}" title="عرض بيانات ${name}">${content}</button>` : `<span class="bayern-player">${content}</span>`;
     };
     let field;
     if (allHaveCoordinates) {
