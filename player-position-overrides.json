@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "description": "PLAYR player position overrides. Manual verified entries take precedence over incomplete provider position metadata.",
+  "description": "Verified seed overrides for the current Bayern lineup example. Worker also embeds these entries as a fallback if the static asset is unavailable.",
   "roleValues": [
     "goalkeeper",
     "defender",
@@ -18,7 +18,10 @@
     },
     {
       "name": "Luis Díaz",
-      "role": "forward"
+      "role": "forward",
+      "aliases": [
+        "Luis Diaz"
+      ]
     },
     {
       "name": "Nathaniel Brown",
@@ -26,7 +29,11 @@
     },
     {
       "name": "Kim Min-Jae",
-      "role": "defender"
+      "role": "defender",
+      "aliases": [
+        "Minjae Kim",
+        "Kim Min Jae"
+      ]
     },
     {
       "name": "Lennart Karl",
@@ -46,7 +53,10 @@
     },
     {
       "name": "Josip Stanišić",
-      "role": "defender"
+      "role": "defender",
+      "aliases": [
+        "Josip Stanisic"
+      ]
     },
     {
       "name": "Michael Olise",

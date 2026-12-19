@@ -151,20 +151,42 @@ function lineupSide(side, team, positions = {}, overrides = {}) {
     substitutes: (side.subs || []).map(p => ({ ...playerLink(p, positions, overrides), position: p.position_id == null ? (positions[p.id || p.player_id] || null) : `رمز المركز ${p.position_id}` }))
   };
 }
+// Built-in verified seed entries are intentional: the lineup must remain
+// correctly classified even if the static JSON asset is not served by a
+// deployment or its profile-position fields are missing.
+const BUILTIN_POSITION_OVERRIDES = [
+  { name: 'Jonas Urbig', role: 'goalkeeper' },
+  { name: 'Alphonso Davies', role: 'defender' },
+  { name: 'Luis Díaz', role: 'forward', aliases: ['Luis Diaz'] },
+  { name: 'Nathaniel Brown', role: 'midfielder' },
+  { name: 'Kim Min-Jae', role: 'defender', aliases: ['Minjae Kim', 'Kim Min Jae'] },
+  { name: 'Lennart Karl', role: 'midfielder' },
+  { name: 'Serge Gnabry', role: 'forward' },
+  { name: 'Dayot Upamecano', role: 'defender' },
+  { name: 'Tom Bischof', role: 'midfielder' },
+  { name: 'Josip Stanišić', role: 'defender', aliases: ['Josip Stanisic'] },
+  { name: 'Michael Olise', role: 'forward' }
+];
 async function loadPositionOverrides(request, env) {
+  const byId = {}, byName = {};
+  const add = item => {
+    if (!item || !['goalkeeper','defender','midfielder','forward'].includes(item.role)) return;
+    if (item.id != null) byId[String(item.id)] = item;
+    for (const candidate of [item.name, ...(Array.isArray(item.aliases) ? item.aliases : [])]) {
+      if (candidate) byName[normalizePlayerName(candidate)] = item;
+    }
+  };
+  // Seed first, then let explicitly maintained asset entries override it.
+  BUILTIN_POSITION_OVERRIDES.forEach(add);
   try {
     const assetUrl = new URL('/player-position-overrides.json', request.url);
     const response = await env.ASSETS.fetch(new Request(assetUrl));
-    if (!response.ok) return { byId: {}, byName: {} };
-    const data = await response.json();
-    const byId = {}, byName = {};
-    for (const item of (Array.isArray(data.manualOverrides) ? data.manualOverrides : [])) {
-      if (!['goalkeeper','defender','midfielder','forward'].includes(item.role)) continue;
-      if (item.id != null) byId[String(item.id)] = item;
-      if (item.name) byName[normalizePlayerName(item.name)] = item;
+    if (response.ok) {
+      const data = await response.json();
+      (Array.isArray(data.manualOverrides) ? data.manualOverrides : []).forEach(add);
     }
-    return { byId, byName };
-  } catch { return { byId: {}, byName: {} }; }
+  } catch { /* Built-in verified entries remain available. */ }
+  return { byId, byName };
 }
 function normalizeStats(data) {
   const periods = Array.isArray(data?.periods) ? data.periods : [];
