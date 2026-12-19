@@ -436,3 +436,7 @@ main{min-height:calc(100vh - 150px)}
 .bayern-lineup-slot .bayern-player{width:100%;max-width:100%;flex:0 1 auto;}
 .bayern-lineup-slot .bayern-player-name{max-width:100%;}
 @media(max-width:700px){.bayern-lineup-slot{width:clamp(52px,16%,78px)}.bayern-lineup-slot .bayern-player-name{font-size:9px}}
+
+/* League crests in match cards */
+.live-league{display:inline-flex;align-items:center;gap:7px;min-width:0}
+.live-league-logo{width:22px;height:22px;object-fit:contain;flex:0 0 22px}

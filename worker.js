@@ -260,7 +260,7 @@ async function upstream(path, key, ctx, ttl = 0) {
 }
 async function footballUpstream(path, key, ctx, ttl = 0) {
   const url = `${FOOTBALL_API_BASE}${path}`;
-  const cacheKey = new Request(`${url}${url.includes('?') ? '&' : '?'}__playr_cache=profilefix2`, { method: 'GET' });
+  const cacheKey = new Request(`${url}${url.includes('?') ? '&' : '?'}__playr_cache=profilefix3`, { method: 'GET' });
   if (ttl > 0 && typeof caches !== 'undefined' && caches.default) {
     const cached = await caches.default.match(cacheKey);
     if (cached) return cached.json();
@@ -491,43 +491,119 @@ export default {
           return json({ data, meta: { provider: 'API-Football', total: data.length, searched: queries.slice(0,3), errors } });
         }
         if (url.pathname === '/api/player-profile') {
-          const id = url.searchParams.get('id') || '';
-          if (!/^\d+$/.test(id)) return json({ error: 'معرّف لاعب API-Football غير صحيح.' }, 400);
-          const diagnostics = { profileFound: false, seasonsFound: [], loadedSeasons: [], optionalErrors: [] };
-          const profileBody = await footballUpstream(`/players/profiles?player=${encodeURIComponent(id)}`, footballKey, ctx, 86400);
-          const profileRow = Array.isArray(profileBody?.response) ? profileBody.response[0] : null;
-          const profilePlayer = profileRow?.player || profileRow || {};
-          diagnostics.profileFound = !!profileRow;
-
+          let id = url.searchParams.get('id') || '';
+          const requestedName = (url.searchParams.get('name') || '').trim();
+          const normalizePlayerName = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
+          // Player links from PitchAPI carry PitchAPI IDs, not API-Football IDs.
+          // Resolve every such link by the full player name before requesting a profile.
+          if (!/^\d+$/.test(id) && requestedName) {
+            const wanted = normalizePlayerName(requestedName);
+            const tokens = wanted.split(' ').filter(x => x.length >= 3);
+            const terms = [...new Set([tokens[tokens.length - 1], tokens[0], wanted].filter(x => x && x.length >= 4))];
+            const candidates = new Map();
+            for (const term of terms.slice(0, 3)) {
+              for (const endpoint of ['profiles', 'players']) {
+                try {
+                  const suffix = endpoint === 'players' ? `&season=${new Date().getUTCFullYear()}` : '';
+                  const body = await footballUpstream(`/players/${endpoint}?search=${encodeURIComponent(term)}${suffix}`, footballKey, ctx, 21600);
+                  for (const row of (Array.isArray(body?.response) ? body.response : [])) {
+                    const candidate = row?.player || row || {};
+                    if (candidate.id) candidates.set(String(candidate.id), candidate);
+                  }
+                } catch (_) {}
+              }
+            }
+            const scoreName = candidate => {
+              const full = normalizePlayerName(candidate?.name || [candidate?.firstname, candidate?.lastname].filter(Boolean).join(' '));
+              if (!full) return 0;
+              if (full === wanted) return 100;
+              const a = wanted.split(' '), b = full.split(' ');
+              if (a.length > 1 && b.length > 1 && a[0] === b[0] && a[a.length - 1] === b[b.length - 1]) return 96;
+              if (a.length > 1 && b.length > 1 && a[a.length - 1] === b[b.length - 1] && a[0][0] === b[0][0]) return 90;
+              const overlap = a.filter(t => b.includes(t)).length;
+              return overlap >= 2 && overlap === Math.min(a.length, b.length) ? 82 : 0;
+            };
+            const ranked = [...candidates.values()].map(player => ({ player, score: scoreName(player) })).filter(x => x.score >= 90).sort((a,b) => b.score-a.score);
+            if (ranked.length && (ranked.length === 1 || ranked[0].score > ranked[1].score)) id = String(ranked[0].player.id);
+          }
+          if (!/^\d+$/.test(id)) return json({ error: `لم أجد تطابقًا موثوقًا في API-Football للاعب: ${requestedName || 'اللاعب'}. لن أعرض بيانات لاعب آخر بالخطأ.` }, 404);
+          const diagnostics = { profileFound: false, seasonsFound: [], loadedSeasons: [], emptySeasons: [], optionalErrors: [] };
           const currentSeason = Number(url.searchParams.get('season') || new Date().getUTCFullYear());
-          let seasons = [];
+          let profileRow = null;
+          let profilePlayer = {};
+          try {
+            const profileBody = await footballUpstream(`/players/profiles?player=${encodeURIComponent(id)}`, footballKey, ctx, 86400);
+            profileRow = Array.isArray(profileBody?.response) ? profileBody.response.find(x => Number((x?.player || x)?.id) === Number(id)) || profileBody.response[0] : null;
+            profilePlayer = profileRow?.player || profileRow || {};
+          } catch (e) { diagnostics.optionalErrors.push(`profile: ${e.message}`); }
+          // Some API-Football accounts return an empty profiles response even
+          // when the player's statistics endpoint contains the full player card.
+          if (!profileRow) {
+            try {
+              const baseBody = await footballUpstream(`/players?id=${encodeURIComponent(id)}&season=${currentSeason}`, footballKey, ctx, 86400);
+              const baseRow = Array.isArray(baseBody?.response) ? baseBody.response.find(x => Number(x?.player?.id) === Number(id)) || baseBody.response[0] : null;
+              if (baseRow) { profileRow = baseRow; profilePlayer = baseRow.player || {}; }
+            } catch (e) { diagnostics.optionalErrors.push(`player-card: ${e.message}`); }
+          }
+          diagnostics.profileFound = !!profileRow;
+          // The career endpoint is the reliable source for the seasons in which
+          // this player actually appeared. Do not rely only on the global seasons index.
+          let teams = [];
+          try {
+            const teamsBody = await footballUpstream(`/players/teams?player=${encodeURIComponent(id)}`, footballKey, ctx, 86400);
+            teams = Array.isArray(teamsBody?.response) ? teamsBody.response : [];
+          } catch (e) { diagnostics.optionalErrors.push(`teams: ${e.message}`); }
+
+          let indexedSeasons = [];
           try {
             const seasonsBody = await footballUpstream(`/players/seasons?player=${encodeURIComponent(id)}`, footballKey, ctx, 86400);
-            seasons = (Array.isArray(seasonsBody?.response) ? seasonsBody.response : [])
-              .map(Number).filter(x => Number.isInteger(x) && x >= 1900 && x <= currentSeason + 1)
-              .sort((a,b) => b-a);
+            indexedSeasons = Array.isArray(seasonsBody?.response) ? seasonsBody.response : [];
           } catch (e) { diagnostics.optionalErrors.push(`seasons: ${e.message}`); }
+          const careerSeasons = teams.flatMap(row => {
+            const values = Array.isArray(row?.seasons) ? row.seasons : (row?.season != null ? [row.season] : []);
+            return values.map(value => Number(typeof value === 'object' ? (value?.season || value?.year) : value));
+          });
+          const seasons = [...new Set([...careerSeasons, ...indexedSeasons]
+            .map(Number).filter(x => Number.isInteger(x) && x >= 1900 && x <= currentSeason + 1))]
+            .sort((a,b) => b-a);
           diagnostics.seasonsFound = seasons;
-          // API-Football season identifiers are the start year of a season
-          // (for example 2025 means 2025/26). If the seasons index is empty,
-          // try a short recent window instead of silently returning no stats.
-          const seasonsToLoad = (seasons.length ? seasons : [currentSeason, currentSeason - 1, currentSeason - 2, currentSeason - 3])
+          // Include the player's full known career rather than an arbitrary
+          // eight-season window (e.g. Haaland's Salzburg/Dortmund/City seasons).
+          const seasonsToLoad = (seasons.length ? seasons : Array.from({length: 20}, (_, i) => currentSeason - i))
             .filter((x, i, a) => Number.isInteger(x) && x > 1900 && a.indexOf(x) === i)
-            .slice(0, 8);
+            .slice(0, 30);
           const seasonRows = [];
-          for (const season of seasonsToLoad) {
-            try {
+          // Load every known career season in small batches to avoid serial
+          // latency while staying within Worker concurrency limits.
+          for (let i = 0; i < seasonsToLoad.length; i += 4) {
+            const batch = await Promise.allSettled(seasonsToLoad.slice(i, i + 4).map(async season => {
               const body = await footballUpstream(`/players?id=${encodeURIComponent(id)}&season=${season}`, footballKey, ctx, 86400);
-              const row = Array.isArray(body?.response)
-                ? body.response.find(x => Number(x.player?.id || x.player_id || id) === Number(id)) || body.response[0]
-                : null;
-              if (row) {
-                seasonRows.push({ season, player: row.player || {}, statistics: Array.isArray(row.statistics) ? row.statistics : [] });
-                diagnostics.loadedSeasons.push(season);
-              }
-            } catch (e) { diagnostics.optionalErrors.push(`season ${season}: ${e.message}`); }
+              const rows = Array.isArray(body?.response) ? body.response : [];
+              const row = rows.find(x => Number(x?.player?.id || x?.player_id) === Number(id))
+                || (rows.length === 1 && !rows[0]?.player?.id && !rows[0]?.player_id ? rows[0] : null);
+              return { season, row, statistics: Array.isArray(row?.statistics) ? row.statistics : [] };
+            }));
+            for (let j = 0; j < batch.length; j++) {
+              const season = seasonsToLoad[i + j], result = batch[j];
+              if (result.status === 'rejected') { diagnostics.optionalErrors.push(`season ${season}: ${result.reason?.message || 'request failed'}`); continue; }
+              const { row, statistics } = result.value;
+              if (row && statistics.length) { seasonRows.push({ season, player: row.player || {}, statistics }); diagnostics.loadedSeasons.push(season); }
+              else diagnostics.emptySeasons.push(season);
+            }
           }
           const richestPlayer = seasonRows.map(x => x.player).find(x => x && (x.age || x.nationality || x.height || x.weight || x.birth?.date)) || {};
+          // If the career endpoint is unavailable, reconstruct club history from
+          // the season statistics actually returned by API-Football.
+          if (!teams.length) {
+            const byTeam = new Map();
+            for (const item of seasonRows) for (const stat of item.statistics || []) {
+              const team = stat.team || {}; if (!team.id && !team.name) continue;
+              const key = String(team.id || team.name);
+              if (!byTeam.has(key)) byTeam.set(key, { team, seasons: [] });
+              byTeam.get(key).seasons.push(item.season);
+            }
+            teams = [...byTeam.values()];
+          }
           const mergedPlayer = {
             ...richestPlayer, ...profilePlayer,
             birth: { ...(richestPlayer.birth || {}), ...(profilePlayer.birth || {}) },
@@ -545,15 +621,15 @@ export default {
             try { const body = await footballUpstream(path, footballKey, ctx, 86400); return Array.isArray(body?.response) ? body.response : []; }
             catch (e) { diagnostics.optionalErrors.push(`${label}: ${e.message}`); return []; }
           };
-          const [transfers, trophies, teams, sidelined] = await Promise.all([
+          const [transfers, trophies, sidelined] = await Promise.all([
             optional('transfers', `/transfers?player=${encodeURIComponent(id)}`),
             optional('trophies', `/trophies?player=${encodeURIComponent(id)}`),
-            optional('teams', `/players/teams?player=${encodeURIComponent(id)}`),
             optional('sidelined', `/sidelined?player=${encodeURIComponent(id)}`)
           ]);
           const shaped = footballPlayerShape({ player: mergedPlayer, statistics: seasonRows[0]?.statistics || [] });
           return json({ data: { ...shaped, provider: 'API-Football', season: currentSeason,
-            availableSeasons: seasonsToLoad, seasonStatistics: seasonRows,
+            availableSeasons: seasonsToLoad, seasonStatistics: seasonRows, careerSeasons: seasons,
+            seasonStatsMissing: diagnostics.emptySeasons,
             statistics: seasonRows.find(x => x.season === currentSeason)?.statistics || seasonRows[0]?.statistics || [],
             transfers, trophies, teams, sidelined,
             profileAvailable: !!profileRow, statisticsAvailable: seasonRows.some(x => x.statistics.length > 0),

@@ -15,6 +15,7 @@
   const teamName = t => typeof t === 'string' ? t : (t?.name || t?.shortName || t?.displayName || 'غير معروف');
   const leagueName = m => m?.league?.name || m?.competition?.name || m?.leagueName || '';
   const leagueId = m => String(m?.league?.id ?? m?.competition?.id ?? m?.league?.name ?? m?.leagueName ?? '');
+  const leagueLogo = m => m?.league?.image_url || m?.competition?.image_url || (/^\d+$/.test(leagueId(m)) ? `https://media.api-sports.io/football/leagues/${leagueId(m)}.png` : '');
   const countryName = m => m?.country?.name || m?.league?.country?.name || m?.league?.country || '';
   const countryCode = m => String(m?.country?.code || m?.league?.country?.code || '');
   const stateText = m => String(m?.state?.description || m?.status?.description || m?.status || 'غير معروف');
@@ -42,7 +43,7 @@
     const a = filtered();
     if (!a.length) { list.innerHTML = `<div class="panel live-empty"><strong>لا توجد مباريات في هذا اليوم أو بهذه الفلاتر.</strong><p class="muted">جرّب اختيار تاريخ آخر أو غيّر البطولة. عدم ظهور مباراة لا يعني أن البطولة غير مدعومة.</p></div>`; more.hidden = true; return; }
     const page = a.slice(0, shown);
-    list.innerHTML = page.map(m => { const h = homeOf(m), v = awayOf(m), c = category(m), st = stateText(m); return `<article class="live-match" data-id="${esc(idOf(m))}" tabindex="0" role="button"><div class="live-match-head"><span>${esc(leagueName(m) || 'بطولة غير محددة')} · ${esc(time(m))}</span><span class="live-badge ${c === 'live' ? 'is-live' : c === 'finished' ? 'is-finished' : ''}">${c === 'live' ? '● ' : ''}${esc(st)}</span></div><div class="live-score"><div class="live-team">${image(h.logo, teamName(h), '', h.id)}<span>${esc(teamName(h))}</span></div><strong>${esc(score(m))}</strong><div class="live-team">${image(v.logo, teamName(v), '', v.id)}<span>${esc(teamName(v))}</span></div></div><div class="muted" style="text-align:center;margin-top:10px">اضغط لعرض التفاصيل</div></article>`; }).join('');
+    list.innerHTML = page.map(m => { const h = homeOf(m), v = awayOf(m), c = category(m), st = stateText(m); return `<article class="live-match" data-id="${esc(idOf(m))}" tabindex="0" role="button"><div class="live-match-head"><span class="live-league">${leagueLogo(m) ? `<img class="live-league-logo" src="${esc(leagueLogo(m))}" alt="" loading="lazy" onerror="this.style.display='none'">` : ''}${esc(leagueName(m) || 'بطولة غير محددة')} · ${esc(time(m))}</span><span class="live-badge ${c === 'live' ? 'is-live' : c === 'finished' ? 'is-finished' : ''}">${c === 'live' ? '● ' : ''}${esc(st)}</span></div><div class="live-score"><div class="live-team">${image(h.logo, teamName(h), '', h.id)}<span>${esc(teamName(h))}</span></div><strong>${esc(score(m))}</strong><div class="live-team">${image(v.logo, teamName(v), '', v.id)}<span>${esc(teamName(v))}</span></div></div><div class="muted" style="text-align:center;margin-top:10px">اضغط لعرض التفاصيل</div></article>`; }).join('');
     more.hidden = a.length <= shown; more.textContent = `عرض المزيد (${page.length} من ${a.length})`;
     list.querySelectorAll('[data-id]').forEach(el => { const go = () => details(el.dataset.id); el.addEventListener('click', go); el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } }); });
     hydrateTeamLogos(list);
@@ -119,15 +120,16 @@
       // Draw the provider's native x/y axes without swapping them. The y axis
       // represents depth; mirror only that axis when the goalkeeper starts
       // on the opposite end, keeping the team's goal at the bottom.
-      const keeperY = keeper && Number.isFinite(Number(keeper.pitch_y)) ? Number(keeper.pitch_y) : null;
-      // PitchAPI already supplies x as the horizontal axis and y as depth.
-      // Keep those axes in their native orientation; only mirror depth when
-      // needed so this team's goalkeeper is always at the bottom of its pitch.
-      const mirrorDepth = keeperY !== null && keeperY >= 0.5;
+      const keeperX = keeper && Number.isFinite(Number(keeper.pitch_x)) ? Number(keeper.pitch_x) : null;
+      // Render the depth axis vertically (goalkeeper at the bottom) and the
+      // lateral axis horizontally. PitchAPI's supplied coordinates are swapped
+      // here because the previous mapping made the formation read sideways.
+      const mirrorDepth = keeperX !== null && keeperX >= 0.5;
       const positioned = players.map(p => {
-        const x = 5 + Number(p.pitch_x) * 90;
-        const rawY = Number(p.pitch_y);
-        const y = 7 + (mirrorDepth ? rawY : 1 - rawY) * 86;
+        const lateral = Number(p.pitch_y);
+        const x = 5 + lateral * 90;
+        const rawDepth = Number(p.pitch_x);
+        const y = 7 + (mirrorDepth ? rawDepth : 1 - rawDepth) * 86;
         return `<div class="bayern-lineup-slot" style="left:${x.toFixed(2)}%;top:${y.toFixed(2)}%">${card(p)}</div>`;
       }).join('');
       field = `<div class="bayern-pitch" aria-label="التشكيلة الرسمية على أرض الملعب"><div class="bayern-pitch-mark bayern-center-circle"></div><div class="bayern-halfway-line"></div><div class="bayern-penalty-area bayern-penalty-top"></div><div class="bayern-penalty-area bayern-penalty-bottom"></div>${positioned}</div>`;
@@ -222,7 +224,7 @@
   }
   async function details(id) {
     const m = matches.find(x => String(idOf(x)) === String(id)); if (!m) return;
-    const h = homeOf(m), a = awayOf(m); $('modal-title').textContent = `${teamName(h)} ضد ${teamName(a)}`; $('modal-league').textContent = leagueName(m); $('modal-body').innerHTML = '<div class="panel">جارٍ تحميل تفاصيل المباراة...</div>'; modal.classList.add('open');
+    const h = homeOf(m), a = awayOf(m); $('modal-title').textContent = `${teamName(h)} ضد ${teamName(a)}`; $('modal-league').innerHTML = `${leagueLogo(m) ? `<img class="live-league-logo" src="${esc(leagueLogo(m))}" alt="" onerror="this.style.display='none'">` : ''}${esc(leagueName(m))}`; $('modal-body').innerHTML = '<div class="panel">جارٍ تحميل تفاصيل المباراة...</div>'; modal.classList.add('open');
     try {
       const [detailRaw, lineupsRaw, eventsRaw, statsRaw, playersRaw, liveRaw] = await Promise.all([
         api(`/api/matches/${encodeURIComponent(id)}`).catch(() => null),
