@@ -135,8 +135,28 @@
         const k = pitchRows.findIndex(row=>row.includes(keeper));
         if (k >= 0) pitchRows = [...pitchRows.slice(k), ...pitchRows.slice(0,k).reverse()];
       }
+    } else if (validFormation) {
+      // Universal fallback: keep the Bayern pitch UI for every confirmed XI,
+      // even when a competition omits player coordinates. Use only the
+      // provider's confirmed XI and declared formation; never add players.
+      // If a keeper is identified by the canonical player role, pin that
+      // player to the bottom row. Remaining players are placed into the
+      // declared line sizes in the provider's supplied order.
+      const orderedPlayers = [...players];
+      const knownKeeper = orderedPlayers.find(p => p.role === 'goalkeeper');
+      const outfield = knownKeeper ? orderedPlayers.filter(p => p !== knownKeeper) : orderedPlayers;
+      const fallbackRows = [];
+      if (knownKeeper) fallbackRows.push([knownKeeper]);
+      let offset = 0;
+      for (const count of formationCounts) {
+        fallbackRows.push(outfield.slice(offset, offset + count));
+        offset += count;
+      }
+      pitchRows = fallbackRows.filter(row => row.length);
     } else {
-      pitchRows = rows;
+      // Even without a parseable formation, render the same pitch component.
+      // Preserve provider row grouping and space the rows evenly.
+      pitchRows = rows.length ? rows : [players];
     }
     const bottomToTopRows = pitchRows;
     const playerCard = p => {
