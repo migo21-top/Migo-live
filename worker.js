@@ -7,8 +7,8 @@ const FEATURED = [
   { key: 'germany', aliases: ['bundesliga'], country: ['DE', 'DEU', 'GER'], label: 'الدوري الألماني' },
   { key: 'italy', aliases: ['serie a'], country: ['IT', 'ITA'], label: 'الدوري الإيطالي' },
   { key: 'france', aliases: ['ligue 1'], country: ['FR', 'FRA'], label: 'الدوري الفرنسي' },
-  { key: 'saudi', aliases: ['saudi pro league'], country: ['SA', 'SAU', 'KSA'], label: 'الدوري السعودي للمحترفين' },
-  { key: 'egypt', aliases: ['premier league'], country: ['EG', 'EGY'], label: 'الدوري المصري الممتاز' }
+  { key: 'saudi', aliases: ['saudi pro league', 'roshn saudi league'], country: ['SA', 'SAU', 'KSA'], label: 'الدوري السعودي للمحترفين' },
+  { key: 'egypt', aliases: ['premier league', 'egyptian premier league'], country: ['EG', 'EGY'], label: 'الدوري المصري الممتاز' }
 ];
 const UNAVAILABLE_COMPETITIONS = ['دوري أبطال أفريقيا', 'كأس مصر', 'كؤوس إنجلترا المحلية'];
 const json = (data, status = 200, extra = {}) => new Response(JSON.stringify(data), {
@@ -107,12 +107,31 @@ function normalizePlayerName(value) {
   return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }
 function providerRole(position) {
-  const value = String(position || '').toLowerCase();
-  if (/goal.?keeper|\bkeeper\b|\bgk\b|حارس/.test(value)) return 'goalkeeper';
-  if (/defen|\bback\b|\bcb\b|\bcb\b|\bwb\b|\brb\b|\blb\b|مدافع/.test(value)) return 'defender';
-  if (/mid|\bwing\b|\bcm\b|\bdm\b|\bam\b|وسط/.test(value)) return 'midfielder';
-  if (/forward|striker|attack|\bst\b|\bcf\b|مهاجم/.test(value)) return 'forward';
+  const value = String(position || '').toLowerCase().trim();
+  const code = value.replace(/[.\s_-]+/g, '');
+  if (/^(g|gk|goalkeeper|keeper)$/.test(code) || /goal.?keeper|حارس/.test(value)) return 'goalkeeper';
+  if (/^(d|df|def|defender|defence|defense)$/.test(code) || /defen|\bback\b|\bcb\b|\bwb\b|\brb\b|\blb\b|مدافع|ظهير/.test(value)) return 'defender';
+  if (/^(m|mf|mid|midfielder)$/.test(code) || /mid|\bcm\b|\bdm\b|\bam\b|وسط/.test(value)) return 'midfielder';
+  if (/^(f|fw|st|cf|forward|striker)$/.test(code) || /forward|striker|attack|winger|\bst\b|\bcf\b|مهاجم|جناح هجومي/.test(value)) return 'forward';
   return null;
+}
+function extractPlayerPosition(profile) {
+  const unwrapped = unwrap(profile) || {};
+  const root = Array.isArray(unwrapped) ? (unwrapped[0] || {}) : unwrapped;
+  const candidates = [
+    root.position, root.position_name, root.position_group, root.primary_position, root.main_position, root.position_label,
+    root.player?.position, root.player?.position_name, root.player?.position_group, root.player?.primary_position,
+    root.data?.position, root.data?.position_name, root.data?.position_group, root.data?.primary_position,
+    root.profile?.position, root.profile?.position_name, root.profile?.position_group, root.profile?.primary_position
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
+    if (candidate && typeof candidate === 'object') {
+      const label = candidate.name || candidate.label || candidate.short_name || candidate.code;
+      if (label) return String(label);
+    }
+  }
+  return '';
 }
 function playerLink(p, positions = {}, overrides = {}) {
   const id = p?.id || p?.player_id || null;
@@ -120,7 +139,7 @@ function playerLink(p, positions = {}, overrides = {}) {
   const byId = id ? overrides.byId?.[String(id)] : null;
   const byName = overrides.byName?.[normalizePlayerName(name)];
   const manual = byId || byName || null;
-  const position = positions[id] || p?.position || null;
+  const position = positions[id] || p?.position || p?.position_name || null;
   const role = manual?.role || providerRole(position);
   return { id, name, image_url: p?.image_url || null, number: p?.shirt_number ?? p?.number ?? null, position_id: p?.position_id ?? null, position, role };
 }
@@ -280,17 +299,22 @@ async function getCatalogue(key, ctx) {
   return arr(unwrap(body));
 }
 function supportedLeagues(catalogue) {
-  return catalogue.filter(x => x && x.id).map(x => {
+  // PLAYR intentionally exposes only the five major European leagues plus Egypt and Saudi Arabia.
+  // Match both the competition name and country code so Egypt's Premier League is not
+  // confused with England's Premier League.
+  return catalogue.filter(x => x && x.id).flatMap(x => {
     const code = String(x.country_code || '').toUpperCase();
-    const name = String(x.name || '');
-    const featured = FEATURED.find(t => t.aliases.some(a => name.toLowerCase().includes(a)) && (!t.country.length || t.country.includes(code)));
-    return {
+    const name = String(x.name || '').trim().toLowerCase().replace(/[’']/g, '').replace(/\s+/g, ' ');
+    const lowerTierOrWomen = /\b(2|ii|women|womens|female|feminine|segunda|hypermotion)\b/.test(name) || /2\.\s*bundesliga/.test(name);
+    const featured = lowerTierOrWomen ? null : FEATURED.find(t => t.aliases.some(alias => name.includes(alias)) && t.country.includes(code));
+    if (!featured) return [];
+    return [{
       ...x,
-      label: featured?.label || competitionLabel(name, code),
+      label: featured.label,
       country_name: countryLabel(code, typeof x.country === 'string' ? x.country : (x.country?.name || x.country_name || '')),
-      group: competitionGroup(name, code),
-      featured: !!featured
-    };
+      group: 'الدوريات',
+      featured: true
+    }];
   });
 }
 
@@ -305,7 +329,7 @@ export default {
         fixtures: true, liveSnapshot: true, events: true, lineups: true, matchTeamStatistics: true,
         perMatchPlayerStatistics: true, playerProfilesById: true, playerNameSearch: true,
         seasonCareerStatistics: true, transfers: true, trophies: true, aiAssistant: false
-      }, featuredLeagues: FEATURED.map(x => x.key), competitions: 'all catalogued PitchAPI competitions' });
+      }, featuredLeagues: FEATURED.map(x => x.key), competitions: 'only the five major European leagues, Egyptian Premier League, and Saudi Pro League' });
     }
     const key = env.PITCHAPI_KEY;
     const footballKey = env.API_FOOTBALL_KEY;
@@ -450,7 +474,7 @@ export default {
         // Cairo's local day can cross two UTC dates; fetch both, then filter back to Cairo's calendar day.
         const utcDates = [shiftDate(selectedDate, -1), selectedDate];
         const responses = await Promise.all(utcDates.map(d => upstream(`/date/${d}?status=all`, key, ctx, 45)));
-        const targetIds = new Set(catalogue.map(x => x.id));
+        const targetIds = new Set(selected.map(x => x.id));
         const all = responses.flatMap(body => arr(unwrap(body)));
         const deduped = [...new Map(all.filter(m => targetIds.has(m.league?.id) && localDate(m.time_utc) === selectedDate && (!wantedLeague || m.league?.id === wantedLeague)).map(m => [m.id, m])).values()];
         deduped.sort((a, b) => Date.parse(a.time_utc || 0) - Date.parse(b.time_utc || 0));
@@ -458,7 +482,7 @@ export default {
         return json({ data: normalized, pagination: { total: normalized.length }, meta: {
           provider: 'PitchAPI', date: selectedDate, timezone: TZ, utcDatesQueried: utcDates,
           catalogueCompetitions: selected.length, featuredLeagues: FEATURED.map(x => x.label), unavailableCompetitions: UNAVAILABLE_COMPETITIONS,
-          note: 'تم جلب مباريات كل البطولات الموجودة في فهرس PitchAPI، ثم تطبيق فلتر البطولة عند الطلب.'
+          note: 'يتم عرض مباريات الدوريات السبعة المسموح بها فقط: الخمس الكبرى، المصري، والسعودي.'
         } });
       }
 
@@ -503,7 +527,7 @@ export default {
         // Resolve each player's canonical position from PitchAPI's player record.
         // Cache each profile for a day; position_id on starters is only a grid slot.
         const profileRows = await Promise.all(playerIds.map(async id => {
-          try { const profile = unwrap(await upstream(`/players/${id}`, key, ctx, 86400)) || {}; return [id, profile.position || profile.position_name || profile.position_group || '']; }
+          try { const profile = unwrap(await upstream(`/players/${id}`, key, ctx, 86400)) || {}; return [id, extractPlayerPosition(profile)]; }
           catch { return [id, '']; }
         }));
         const positions = Object.fromEntries(profileRows);

@@ -64,5 +64,5 @@
     }
   ],
   "matching": "Exact normalized player name for manual overrides; use stable provider player ID when an id is added to an override.",
-  "note": "This is a seed registry, not a complete database of all players in 77 competitions. Add verified player entries over time; do not infer positions from formation-slot IDs."
+  "note": "Manual verified overrides take precedence over PitchAPI profile positions. Dynamic profile resolution covers players from every team in the seven supported leagues; unknown positions remain unclassified rather than guessed."
 }
