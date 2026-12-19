@@ -12,12 +12,12 @@ Supported competitions configured in this build
 -----------------------------------------------
 - The Worker now loads the full official /v1/leagues catalogue (all competitions exposed by the provider), not only a hard-coded seven-league allowlist.
 - The catalogue currently lists the big five, Saudi Pro League, Egyptian Premier League, UEFA Champions League, Europa League and Conference League.
-- CAF Champions League, Egyptian Cup and several domestic cups are not in the provider's published catalogue at this time.
+- CAF Champions League, Egyptian Cup and several domestic cups are not in the provider's published catalogue at this time. These competitions are intentionally omitted rather than queried from API-Football.
 - League IDs are resolved dynamically from the catalogue; IDs are never hard-coded.
 
 Available features wired in this build
 --------------------------------------
-- Fixtures and results for a selected Cairo calendar day (the Worker queries both relevant UTC dates, then filters back to Africa/Cairo).
+- Fixtures and results for a selected Cairo calendar day (the Worker queries both relevant UTC dates, then filters back to Africa/Cairo). All match data is served by PitchAPI only; API-Football is not called by match pages or match endpoints.
 - Match details.
 - Match events.
 - Starting lineups and substitutes, including the source confirmed/predicted flag.
@@ -51,6 +51,7 @@ Setup
 3. Deploy the Worker with the existing Cloudflare build settings.
 4. Test /api/health. It should report provider=PitchAPI and configured=true.
 5. Open /live.html and load today's matches. Open a match to test lineups, events, team stats and player stats.
+6. API_FOOTBALL_KEY is optional for match pages; it is used only by player search/profile endpoints.
 
 Local development
 -----------------
@@ -68,3 +69,13 @@ JavaScript syntax and ZIP integrity are checked when the package is built. A liv
 - الفهرس المنشور لا يضم دوري أبطال أفريقيا أو كأس مصر أو الكؤوس المحلية المطلوبة؛ لذلك لا يمكن إظهار مباريات هذه المسابقات من PitchAPI حاليًا دون مصدر إضافي.
 - PitchAPI لا يوفر بحثًا عامًا عن اللاعب بالاسم أو الانتقالات أو السجل المهني الكامل.
 - لم يتم اختبار الاتصال المباشر بمفتاح حساب المستخدم؛ يجب التحقق بعد النشر.
+
+
+Usage reduction (December 19, 2026)
+-----------------------------------
+- /api/leagues and /api/matches now call PitchAPI only.
+- Removed API-Football league discovery, cup fixture fetching, cup match details/events/statistics and league-logo lookups.
+- The match UI no longer triggers API-Football requests to fetch competition logos.
+- API-Football remains optional and is used only for player search/profile/season data.
+- PitchAPI catalogue and date results are cached at the Worker edge; match-date cache is 45 seconds and league catalogue cache is 24 hours.
+- Competitions absent from PitchAPI (including Egypt Cup and CAF club competitions) will not appear until PitchAPI adds them or a separate source is deliberately reintroduced.

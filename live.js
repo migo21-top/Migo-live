@@ -16,7 +16,7 @@
   const leagueName = m => m?.league?.name || m?.competition?.name || m?.leagueName || '';
   const leagueId = m => String(m?.league?.id ?? m?.competition?.id ?? m?.league?.name ?? m?.leagueName ?? '');
   const leagueLogo = m => m?.league?.image_url || m?.competition?.image_url || '';
-  const leagueLogoMarkup = m => `<span class="league-logo-placeholder" data-league-name="${esc(leagueName(m))}"></span>`;
+  const leagueLogoMarkup = m => leagueLogo(m) ? `<img class="live-league-logo" src="${esc(leagueLogo(m))}" alt="" loading="lazy">` : '<span class="league-logo-placeholder"></span>';
   const countryName = m => m?.country?.name || m?.league?.country?.name || m?.league?.country || '';
   const countryCode = m => String(m?.country?.code || m?.league?.country?.code || '');
   const stateText = m => String(m?.state?.description || m?.status?.description || m?.status || 'غير معروف');
@@ -48,18 +48,6 @@
     more.hidden = a.length <= shown; more.textContent = `عرض المزيد (${page.length} من ${a.length})`;
     list.querySelectorAll('[data-id]').forEach(el => { const go = () => details(el.dataset.id); el.addEventListener('click', go); el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } }); });
     hydrateTeamLogos(list);
-    hydrateLeagueLogos(list);
-  }
-  async function hydrateLeagueLogos(root) {
-    const nodes = [...root.querySelectorAll('.league-logo-placeholder[data-league-name]')];
-    await Promise.all(nodes.map(async node => {
-      try {
-        const data = unwrap(await api(`/api/league-logo?name=${encodeURIComponent(node.dataset.leagueName)}`));
-        if (!data?.logo) { node.remove(); return; }
-        const img = document.createElement('img'); img.className = 'live-league-logo'; img.alt = ''; img.loading = 'lazy'; img.src = data.logo;
-        img.onerror = () => img.remove(); node.replaceWith(img);
-      } catch (_) { node.remove(); }
-    }));
   }
   async function hydrateTeamLogos(root) {
     const placeholders = [...root.querySelectorAll('.team-logo-fallback[data-team-id]')];
@@ -239,12 +227,11 @@
     const m = matches.find(x => String(idOf(x)) === String(id)); if (!m) return;
     const h = homeOf(m), a = awayOf(m); $('modal-title').textContent = `${teamName(h)} ضد ${teamName(a)}`; $('modal-league').innerHTML = `${leagueLogoMarkup(m)}${esc(leagueName(m))}`; hydrateLeagueLogos($('modal-league')); $('modal-body').innerHTML = '<div class="panel">جارٍ تحميل تفاصيل المباراة...</div>'; modal.classList.add('open');
     try {
-      const [detailRaw, lineupsRaw, eventsRaw, statsRaw, playersRaw, liveRaw] = await Promise.all([
+      const [detailRaw, lineupsRaw, eventsRaw, statsRaw, liveRaw] = await Promise.all([
         api(`/api/matches/${encodeURIComponent(id)}`).catch(() => null),
         api(`/api/lineups/${encodeURIComponent(id)}`).catch(() => null),
         api(`/api/events/${encodeURIComponent(id)}`).catch(() => null),
         api(`/api/statistics/${encodeURIComponent(id)}`).catch(() => null),
-        String(id).startsWith('af_') ? api(`/api/players/${encodeURIComponent(id)}`).catch(() => null) : api(`/api/matches/${encodeURIComponent(id)}/players`).catch(() => null),
         category(m) === 'live' ? api(`/api/matches/${encodeURIComponent(id)}/live`).catch(() => null) : Promise.resolve(null)
       ]);
       const item = unwrap(detailRaw) || m, lineups = unwrap(lineupsRaw) || {}, liveData = unwrap(liveRaw) || null;
@@ -257,7 +244,7 @@
       const liveClock = liveData?.clock?.display ? ` · ${liveData.clock.display}` : '';
       const liveFreshness = liveData?.stale ? ' · بيانات آخر تحديث محفوظ' : '';
       const shownStats = liveData?.stats?.length ? { data: liveData } : statsRaw;
-      $('modal-body').innerHTML = `<div class="modal-hero"><div class="modal-team">${image(homeOf(item).logo || h.logo, teamName(homeOf(item)), '', h.id)}<span>${esc(teamName(homeOf(item)))}</span></div><div><div class="modal-score">${esc(matchScore)}</div><div class="muted">${esc(stateText(item))}${esc(liveClock)}${esc(liveFreshness)} · ${esc(time(m))}</div></div><div class="modal-team">${image(awayOf(item).logo || a.logo, teamName(awayOf(item)), '', a.id)}<span>${esc(teamName(awayOf(item)))}</span></div></div><section class="modal-section"><h3>معلومات المباراة</h3>${detailFacts(item, m)}</section><section class="modal-section"><h3>تشكيل الفريقين</h3>${lineupsHtml}</section><section class="modal-section"><h3>أحداث المباراة</h3>${eventsHtml}</section><section class="modal-section"><h3>إحصائيات الفريقين</h3>${statsHtml(shownStats)}</section><section class="modal-section"><h3>أداء اللاعبين في المباراة</h3>${playerStatsHtml(playersRaw, id, lineups)}</section>`;
+      $('modal-body').innerHTML = `<div class="modal-hero"><div class="modal-team">${image(homeOf(item).logo || h.logo, teamName(homeOf(item)), '', h.id)}<span>${esc(teamName(homeOf(item)))}</span></div><div><div class="modal-score">${esc(matchScore)}</div><div class="muted">${esc(stateText(item))}${esc(liveClock)}${esc(liveFreshness)} · ${esc(time(m))}</div></div><div class="modal-team">${image(awayOf(item).logo || a.logo, teamName(awayOf(item)), '', a.id)}<span>${esc(teamName(awayOf(item)))}</span></div></div><section class="modal-section"><h3>معلومات المباراة</h3>${detailFacts(item, m)}</section><section class="modal-section"><h3>تشكيل الفريقين</h3>${lineupsHtml}</section><section class="modal-section"><h3>أحداث المباراة</h3>${eventsHtml}</section><section class="modal-section"><h3>إحصائيات الفريقين</h3>${statsHtml(shownStats)}</section>`;
       hydrateTeamLogos($('modal-body'));
     } catch (e) { $('modal-body').innerHTML = `<div class="panel">تعذر تحميل التفاصيل: ${esc(e.message)}</div>`; }
   }
