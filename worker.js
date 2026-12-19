@@ -17,7 +17,7 @@ const DOMESTIC_CUPS = [
   { country: 'Germany', names: ['DFB Pokal'] },
   { country: 'Italy', names: ['Coppa Italia'] },
   { country: 'France', names: ['Coupe de France'] },
-  { country: 'Egypt', names: ['Egypt Cup', 'Egyptian Cup'] },
+  { country: 'Egypt', names: ['Cup', 'Egypt Cup', 'Egyptian Cup'] },
   { country: 'Saudi Arabia', names: ["King's Cup", 'Kings Cup', 'King Cup'] }
 ];
 const UEFA_COMPETITIONS = [
@@ -334,10 +334,28 @@ async function getDomesticCupLeagues(key, season, ctx) {
       const body = await footballUpstream(`/leagues?country=${encodeURIComponent(spec.country)}&season=${season}`, key, ctx, 86400);
       const rows = Array.isArray(body.response) ? body.response : [];
       return rows.filter(row => spec.names.some(name => String(row.league?.name || '').toLowerCase() === name.toLowerCase()))
-        .map(row => ({ id: `af_${row.league.id}`, apiFootballId: row.league.id, name: row.league.name, label: row.league.name, country_name: spec.country, country_code: row.country?.code || '', group: 'الكؤوس المحلية', featured: true, source: 'API-Football', season }));
+        .map(row => ({ id: `af_${row.league.id}`, apiFootballId: row.league.id, name: row.league.name, label: spec.country === 'Egypt' && /^cup$/i.test(row.league.name) ? 'كأس مصر' : row.league.name, country_name: spec.country, country_code: row.country?.code || '', group: 'الكؤوس المحلية', featured: true, source: 'API-Football', season }));
     } catch { return []; }
   }));
-  return lists.flat();
+  // API-Football is the fallback source for Egypt's league and CAF club competitions
+  // when they are absent from the PitchAPI catalogue.
+  const extras = await Promise.all([
+    (async () => {
+      try {
+        const body = await footballUpstream(`/leagues?country=Egypt&season=${season}`, key, ctx, 86400);
+        return (body.response || []).filter(row => /^(premier league)$/i.test(String(row.league?.name || '')))
+          .map(row => ({ id: `af_${row.league.id}`, apiFootballId: row.league.id, name: row.league.name, label: 'الدوري المصري الممتاز', country_name: 'مصر', country_code: row.country?.code || 'EG', group: 'الدوريات', featured: true, source: 'API-Football', season }));
+      } catch { return []; }
+    })(),
+    ...['CAF Champions League', 'CAF Confederation Cup'].map(async name => {
+      try {
+        const body = await footballUpstream(`/leagues?search=${encodeURIComponent(name)}&season=${season}`, key, ctx, 86400);
+        return (body.response || []).filter(row => String(row.league?.name || '').toLowerCase() === name.toLowerCase())
+          .map(row => ({ id: `af_${row.league.id}`, apiFootballId: row.league.id, name: row.league.name, label: name === 'CAF Champions League' ? 'دوري أبطال أفريقيا' : 'كأس الكونفدرالية الأفريقية', country_name: 'أفريقيا', country_code: 'CAF', group: 'بطولات أفريقيا', featured: true, source: 'API-Football', season }));
+      } catch { return []; }
+    })
+  ]);
+  return [...lists.flat(), ...extras.flat()].filter((item, index, all) => all.findIndex(x => x.id === item.id) === index);
 }
 function apiFootballCupMatch(row) {
   const f = row.fixture || {}, l = row.league || {}, h = row.teams?.home || {}, a = row.teams?.away || {};
@@ -533,7 +551,7 @@ export default {
         return json({ data: combined, pagination: { total: combined.length }, meta: {
           provider: 'PitchAPI + API-Football', date: selectedDate, timezone: TZ, utcDatesQueried: utcDates,
           catalogueCompetitions: allCompetitions.length, featuredLeagues: FEATURED.map(x => x.label), uefaCompetitions: UEFA_COMPETITIONS.map(x => x.label), domesticCups: cupLeagues.map(x => x.label), unavailableCompetitions: UNAVAILABLE_COMPETITIONS,
-          note: 'الدوريات السبعة + الكؤوس المحلية المختارة + بطولات UEFA الثلاث.'
+          note: 'الدوريات السبعة + الكؤوس المحلية المختارة + بطولات UEFA وCAF، مع دعم احتياطي للدوري المصري.'
         } });
       }
 
