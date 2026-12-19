@@ -37,7 +37,6 @@
   function category(m) {
     const s = `${m?.state?.category || ''} ${m?.status?.short || ''} ${stateText(m)}`.toLowerCase().replace(/[_-]+/g, ' ');
     if (/cancel|ملغاة|abandon|finished|full.?time|ended|final|انتهت|awarded|(^|\s)ft($|\s)/.test(s)) return 'finished';
-    // Prefer the normalized live state/description over a stale raw NS status.
     if (String(m?.state?.category || '').toLowerCase() === 'live' || /مباشرة|جارية|\blive\b|in.?play|in.?progress|first.?half|second.?half|half.?time|extra.?time|penalt|(^|\s)(1h|2h|ht|playing|ongoing)($|\s)/.test(s)) return 'live';
     if (/not\s*started|notstarted|(^|\s)ns($|\s)|scheduled|pre.?match|لم تبدأ|لم تبدأ بعد|لم تبدأ المباراة|مجدولة|لم تنطلق|postponed|مؤجلة/.test(s)) {
       const start = kickoff(m), age = Date.now() - start;
@@ -96,7 +95,7 @@
           const node = card.querySelector('[data-live-score]');
           if (node) node.textContent = value;
         }
-      } catch { /* Keep the score from the match list when live details are unavailable. */ }
+      } catch {  }
     }));
   }
   const time = m => kickoff(m) ? new Intl.DateTimeFormat('ar-EG', { timeZone: 'Africa/Cairo', hour: '2-digit', minute: '2-digit' }).format(new Date(kickoff(m))) : 'موعد غير محدد';
@@ -119,8 +118,6 @@
     hydrateTeamLogos(list);
     hydrateLiveScores(list);
   }
-  // Delegate card activation from the list so opening details keeps working
-  // after filters, pagination, and automatic refreshes replace the card markup.
   list.addEventListener('click', e => {
     const card = e.target.closest('.live-match[data-id]');
     if (card && list.contains(card)) details(card.dataset.id);
@@ -136,8 +133,6 @@
     placeholders.forEach(node => { const logo = teamLogoCache.get(node.dataset.teamId); if (logo) { const img = document.createElement('img'); img.src = logo; img.alt = ''; img.loading = 'lazy'; img.onerror = () => img.replaceWith(Object.assign(document.createElement('span'), { className: 'team-logo-fallback', textContent: '⚽' })); node.replaceWith(img); } });
   }
   function fillSelect(el, first, items, valueFn, labelFn, current) { el.innerHTML = `<option value="">${first}</option>` + items.map(x => `<option value="${esc(valueFn(x))}">${esc(labelFn(x))}</option>`).join(''); if (items.some(x => String(valueFn(x)) === current)) el.value = current; }
-  // The index is date-specific: show only competitions that have at least
-  // one fixture on the currently selected Cairo calendar day.
   function loadOptionsForDay(dayMatches) {
     const oldL = String(league.value || ''), oldC = String(country.value || '');
     const isIsraeli = m => {
@@ -204,13 +199,7 @@
     };
     let field;
     if (allHaveCoordinates) {
-      // Draw the provider's native x/y axes without swapping them. The y axis
-      // represents depth; mirror only that axis when the goalkeeper starts
-      // on the opposite end, keeping the team's goal at the bottom.
       const keeperX = keeper && Number.isFinite(Number(keeper.pitch_x)) ? Number(keeper.pitch_x) : null;
-      // Render the depth axis vertically (goalkeeper at the bottom) and the
-      // lateral axis horizontally. PitchAPI's supplied coordinates are swapped
-      // here because the previous mapping made the formation read sideways.
       const mirrorDepth = keeperX !== null && keeperX >= 0.5;
       const positioned = players.map(p => {
         const lateral = Number(p.pitch_y);
@@ -221,8 +210,6 @@
       }).join('');
       field = `<div class="bayern-pitch" aria-label="التشكيلة الرسمية على أرض الملعب"><div class="bayern-pitch-mark bayern-center-circle"></div><div class="bayern-halfway-line"></div><div class="bayern-penalty-area bayern-penalty-top"></div><div class="bayern-penalty-area bayern-penalty-bottom"></div>${positioned}</div>`;
     } else {
-      // If the provider omits coordinates, use its declared formation as line
-      // sizes. The provider's confirmed XI order is preserved; no player is added.
       const counts = String(teamObj.formation || '').match(/\d+/g)?.map(Number) || [];
       const validFormation = counts.length >= 2 && counts.every(n => n > 0) && counts.reduce((a,b)=>a+b,0) === 10;
       if (!validFormation) return `<div class="lineup-box"><h4>${esc(teamName(teamObj))}</h4><p class="muted">التشكيلة رسمية، لكن المصدر لم يرسل إحداثيات أو خطة قابلة للرسم؛ لن نخمن أماكن اللاعبين.</p><div class="bench-list">${players.map(p=>`<span>${esc(p.number ?? '—')} · ${esc(p.name)}</span>`).join('')}</div></div>`;
@@ -339,8 +326,6 @@
         panel.innerHTML = '<p class="muted">جارٍ تحميل بيانات اللاعب...</p>';
         $('modal-body').querySelectorAll('.lineup-player-profile').forEach(x => x.classList.toggle('selected', x === playerButton));
         try {
-          // Lineup player IDs belong to PitchAPI. Read the canonical PitchAPI
-          // profile directly; do not require an API-Football name match.
           const raw = await api(`/api/players/${encodeURIComponent(playerButton.dataset.playerId)}`);
           const p = unwrap(raw) || {};
           const player = p.player || p.data?.player || p.data || p;
@@ -363,7 +348,6 @@
       if (tabs) tabs.scrollLeft = 0;
       if (modalCard) modalCard.scrollTop = 0;
       hydrateTeamLogos($('modal-body'));
-      // Refresh score, events and statistics automatically while this match is open.
       {
         const refreshLiveMatch = async () => {
           if (!modal.classList.contains('open') || String($('modal-title').textContent) !== `${teamName(h)} ضد ${teamName(a)}`) return;
@@ -390,7 +374,6 @@
           if (eventPanel && (eventsUpdate || liveValue.events)) eventPanel.innerHTML = `<h3>أحداث المباراة</h3>${eventsHtmlForHalves(eventRows(eventSourceLatest, latestMatch))}`;
           const statsPanel = $('modal-body').querySelector('[data-match-panel="stats"]');
           if (statsPanel && (statsUpdate || liveValue.stats)) statsPanel.innerHTML = `<h3>إحصائيات الفريقين</h3>${statsHtml(liveValue.stats?.length ? { data: liveValue } : statsUpdate)}`;
-          // Keep the visible match card in sync as well.
           const card = list.querySelector(`.live-match[data-id="${CSS.escape(String(id))}"] [data-live-score]`);
           if (card && scoreValue) card.textContent = scoreValue;
         };

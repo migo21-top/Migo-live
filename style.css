@@ -141,7 +141,7 @@ main{min-height:calc(100vh - 150px)}
   .nav a,.nav .btn{padding:9px 10px}
 }
 
-/* PLAYR live center */
+
 .live-hero{padding:52px 0 24px;text-align:center}
 .live-hero h1{font-size:clamp(30px,4vw,44px);margin:12px 0}
 .live-hero p{margin:0 auto 22px}
@@ -163,7 +163,7 @@ main{min-height:calc(100vh - 150px)}
 .live-empty{color:var(--muted);text-align:center;padding:28px}
 .live-note{margin:24px 0}
 @media(max-width:640px){.live-score{gap:7px}.live-team{font-size:12px;flex-direction:column}.live-score strong{font-size:20px}.live-match{padding:14px}}
-/* PLAYR LIVE Center & Match Details Modal */
+
 .live-toolbar{
   display:grid;gap:12px;margin:20px 0 14px;padding:16px;
   border:1px solid var(--line);border-radius:var(--radius);
@@ -212,7 +212,7 @@ main{min-height:calc(100vh - 150px)}
 }
 @keyframes skel{0%{background-position:200% 0}100%{background-position:-200% 0}}
 
-/* Match Details Modal */
+
 .modal-backdrop{
   position:fixed;inset:0;z-index:999;display:none;align-items:center;justify-content:center;
   padding:18px;background:rgba(4,8,15,.78);backdrop-filter:blur(6px)
@@ -256,7 +256,7 @@ main{min-height:calc(100vh - 150px)}
   .live-filters-row{grid-template-columns:1fr}
 }
 
-/* PLAYR data-driven player directory and responsive controls */
+
 .live-filters-row{display:grid;grid-template-columns:2fr 1.3fr 1.1fr 1.7fr;gap:10px}
 .live-date-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .live-date-row input{min-height:44px;padding:8px 12px;border-radius:12px;border:1px solid var(--line);background:var(--panel);color:var(--text)}
@@ -276,7 +276,7 @@ main{min-height:calc(100vh - 150px)}
 @media(max-width:420px){.live-filters-row,.profile-facts{grid-template-columns:1fr}.live-tabs{width:100%}.live-tabs .live-tab{flex:1 1 auto}}
 .stats-team-block{padding:8px 0}.stats-team-block+.stats-team-block{border-top:1px solid var(--line)}
 
-/* PLAYR match detail: tactical pitch and match metadata */
+
 .match-facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:12px}
 .match-facts>div{padding:12px;border:1px solid var(--line);border-radius:12px;background:rgba(18,30,49,.7);display:flex;flex-direction:column;gap:5px;min-width:0}
 .match-facts small{color:var(--muted);font-size:12px}.match-facts b{font-size:14px;overflow-wrap:anywhere}
@@ -290,19 +290,19 @@ main{min-height:calc(100vh - 150px)}
 .pitch-player{display:flex;flex-direction:column;align-items:center;gap:4px;max-width:76px;min-width:0;text-align:center}
 .shirt-number{width:29px;height:29px;border-radius:50%;display:grid;place-items:center;background:#f4f7fb;color:#142033;border:2px solid #d9e6ee;font-weight:800;font-size:12px;box-shadow:0 2px 6px #0005}
 .pitch-player-name{font-size:10px;line-height:1.25;color:#fff;text-shadow:0 1px 3px #000;font-weight:700;overflow-wrap:anywhere}
-/* Both teams use the same clear top-to-bottom tactical orientation. */
+
 .bench-list{display:flex;flex-wrap:wrap;gap:7px;margin-top:12px}.bench-list>b{width:100%}.bench-list>span{font-size:12px;padding:6px 9px;border-radius:9px;background:rgba(255,255,255,.06)}.bench-list small{color:var(--muted)}
 .stats-note{font-size:12px;margin-top:-5px;margin-bottom:12px}
 @media(max-width:700px){.match-facts{grid-template-columns:repeat(2,minmax(0,1fr))}.lineups-pitches{grid-template-columns:1fr}.football-pitch{min-height:390px}.pitch-player{max-width:66px}.pitch-player-name{font-size:9px}}
 .team-logo-fallback{width:30px;height:30px;flex:0 0 30px;display:grid;place-items:center;border-radius:50%;background:rgba(255,255,255,.08);font-size:17px}
 .live-score{direction:ltr}.live-team{direction:rtl}.modal-hero{direction:ltr}.modal-team{direction:rtl;text-align:center}
 
-/* PitchAPI player links in match lineups */
+
 .pitch-player,.bench-list a{color:inherit;text-decoration:none}
 .pitch-player:hover,.bench-list a:hover{text-decoration:underline}
 
 
-/* PLAYR responsive interface refinements */
+
 .coverage-note{margin:14px 0;padding:13px 16px;border:1px solid rgba(255,190,90,.35);border-radius:13px;background:rgba(255,190,90,.07);color:var(--text);font-size:13px;line-height:1.8}
 .coverage-note b{color:#ffd18a}
 .live-toolbar{gap:14px}
@@ -350,7 +350,7 @@ main{min-height:calc(100vh - 150px)}
 
 .player-stat-chip{display:inline-flex;gap:4px;align-items:center;margin:4px 5px 0 0;padding:5px 8px;border:1px solid var(--line);border-radius:9px;background:rgba(255,255,255,.035);font-size:11px}
 
-/* Tactical lineup and complete player-list refinements */
+
 .lineup-box{min-width:0;overflow:hidden}
 .pitch-heading{align-items:flex-start;flex-wrap:wrap}
 .pitch-heading>span{font-size:11px;color:var(--muted);text-align:left}
@@ -367,10 +367,10 @@ main{min-height:calc(100vh - 150px)}
 .stats-unavailable{font-size:11px;color:var(--muted)}
 @media(max-width:700px){.football-pitch{min-height:420px;padding:28px 7px}.pitch-row{gap:8px 1px}.pitch-player{max-width:64px}.pitch-player-name{font-size:9px}.lineups-pitches{grid-template-columns:1fr}}
 
-/* Homepage player search and team roster */
+
 .home-player-search{margin-top:24px}.search-row{display:flex;gap:10px;margin:16px 0}.search-row input{flex:1;min-width:0;background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:12px;padding:13px 14px;color:var(--text);font:inherit}.home-player-results{display:grid;gap:10px}.home-player-result{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px;border:1px solid var(--line);border-radius:12px}.home-player-name{font-weight:800;color:var(--text);text-decoration:none}.home-player-result>span{color:var(--muted);font-size:12px}.team-mini-link{margin-inline-start:auto;color:var(--green);font-size:12px;text-decoration:none}.team-player-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px}.team-player-list a,.team-player-list span{padding:11px 13px;border:1px solid var(--line);border-radius:10px;color:var(--text);text-decoration:none;background:rgba(255,255,255,.025)}.team-player-list a:hover{border-color:var(--green)}@media(max-width:600px){.search-row{flex-direction:column}.home-player-result{align-items:flex-start;flex-direction:column}.team-mini-link{margin-inline-start:0}}
 
-/* Fixed tactical line order: attack, midfield, defence, goalkeeper (bottom). */
+
 .football-pitch{display:flex;flex-direction:column;justify-content:space-between;min-height:500px;padding:30px 12px 22px;gap:12px}
 .pitch-row{flex:1;min-height:54px}
 .pitch-row-goalkeeper{flex:0 0 62px;align-items:flex-end}
@@ -380,7 +380,7 @@ main{min-height:calc(100vh - 150px)}
 .pitch-player{max-width:90px}
 @media(max-width:700px){.football-pitch{min-height:450px;padding:24px 5px 16px;gap:8px}.pitch-row{min-height:48px}.pitch-player{max-width:68px}.pitch-row-goalkeeper{flex-basis:58px}}
 
-/* Formation alignment: one goalkeeper is centered at the bottom of each pitch. */
+
 .pitch-row-goalkeeper{display:flex!important;justify-content:center!important;align-items:center!important;width:100%;min-height:68px;flex:0 0 68px!important;}
 .pitch-row-goalkeeper .pitch-player{margin-inline:auto;}
 .pitch-row-attack,.pitch-row-midfield,.pitch-row-defence{display:flex;justify-content:space-evenly;align-items:center;width:100%;}
@@ -388,7 +388,7 @@ main{min-height:calc(100vh - 150px)}
 @media(max-width:700px){.pitch-row-goalkeeper{min-height:60px;flex-basis:60px!important}.pitch-row-attack .pitch-player,.pitch-row-midfield .pitch-player,.pitch-row-defence .pitch-player{flex-basis:64px}}
 
 
-/* Coordinate-based tactical formation: real line spacing, goalkeeper at the bottom. */
+
 .football-pitch{display:flex;flex-direction:column;justify-content:space-between;align-items:stretch;gap:0;min-height:540px;padding:28px 12px 18px}
 .pitch-row{display:flex;justify-content:space-evenly;align-items:center;width:100%;min-height:72px;flex:1;gap:4px}
 .pitch-row-attack{margin-top:0;}
@@ -398,7 +398,7 @@ main{min-height:calc(100vh - 150px)}
 .pitch-row .pitch-player{flex:0 1 82px;max-width:82px;}
 @media(max-width:700px){.football-pitch{min-height:500px;padding:22px 5px 14px}.pitch-row{min-height:66px;gap:1px}.pitch-row-goalkeeper{flex-basis:68px;min-height:68px}.pitch-row .pitch-player{flex-basis:64px;max-width:64px}}
 
-/* Simple lineup list: goalkeeper, defense, midfield, attack. */
+
 .lineup-simple{padding:16px;background:var(--panel,rgba(255,255,255,.04));border:1px solid var(--border,rgba(255,255,255,.12));border-radius:14px}
 .lineup-list-section{margin:14px 0}
 .lineup-list-section h4{margin:0 0 7px;font-size:15px}
@@ -407,7 +407,7 @@ main{min-height:calc(100vh - 150px)}
 .lineup-number{display:inline-flex;align-items:center;justify-content:center;min-width:25px;height:25px;border-radius:6px;background:rgba(127,127,127,.2);font-weight:800}
 @media(max-width:700px){.lineup-list-section ol{grid-template-columns:1fr}}
 
-/* Bayern-style official lineup: one full tactical pitch per team. */
+
 .bayern-lineup{min-width:0;overflow:hidden;padding:13px;border:1px solid var(--line);border-radius:15px;background:rgba(16,26,43,.72)}
 .bayern-lineup .pitch-heading{margin-bottom:12px}
 .bayern-pitch{position:relative;isolation:isolate;overflow:hidden;width:100%;height:clamp(440px,58vw,590px);border:2px solid rgba(255,255,255,.72);border-radius:12px;background:repeating-linear-gradient(0deg,#17633f 0,#17633f 54px,#1b7048 54px,#1b7048 108px)}
@@ -426,20 +426,20 @@ main{min-height:calc(100vh - 150px)}
 .bayern-lineup .bench-list{padding-top:10px;border-top:1px solid var(--line)}
 @media(max-width:700px){.lineups-pitches{grid-template-columns:1fr}.bayern-pitch{height:500px}.bayern-line{padding:0 1px}.bayern-player{gap:3px;max-width:74px}.bayern-player-avatar{width:31px;height:31px}.bayern-player-name{font-size:9px}}
 
-/* Exact PitchAPI lineup coordinates: render every club on the same vertical pitch. */
+
 .bayern-pitch{position:relative;overflow:hidden;isolation:isolate}
 .bayern-lineup-slot{position:absolute;z-index:2;transform:translate(-50%,-50%);width:clamp(62px,13%,104px);display:flex;justify-content:center;}
 .bayern-lineup-slot .bayern-player{width:100%;max-width:100%;flex:0 1 auto;}
 .bayern-lineup-slot .bayern-player-name{max-width:100%;}
 @media(max-width:700px){.bayern-lineup-slot{width:clamp(52px,16%,78px)}.bayern-lineup-slot .bayern-player-name{font-size:9px}}
 
-/* League crests in match cards */
+
 .live-league{display:inline-flex;align-items:center;gap:7px;min-width:0}
 .live-league-logo{width:22px;height:22px;object-fit:contain;flex:0 0 22px}
 .league-logo-placeholder{display:inline-block;flex:0 0 22px;width:22px;height:22px}
 
 
-/* Match screen: mobile-first layout inspired by modern football match apps */
+
 .match-screen-hero{border:0;border-radius:0;background:radial-gradient(ellipse at 18% 50%,rgba(125,32,53,.22),transparent 42%),radial-gradient(ellipse at 82% 50%,rgba(25,104,76,.2),transparent 42%);padding:30px 10px 24px;margin:0 -2px 0}
 .match-screen-hero .modal-team img{width:76px;height:76px;background:transparent;padding:0;border-radius:50%}
 .match-screen-hero .modal-team{font-size:14px}
@@ -480,7 +480,7 @@ main{min-height:calc(100vh - 150px)}
  .lineup-team-panel .bayern-pitch{height:clamp(460px,132vw,590px)}
 }
 
-/* Unified home: player/team search above the match center */
+
 .unified-search{margin:24px 0 30px;padding:20px;border-radius:18px;background:linear-gradient(145deg,rgba(20,34,55,.98),rgba(13,22,37,.98))}
 .unified-search h2{margin:7px 0 4px;font-size:clamp(21px,4vw,27px)}
 .unified-search .search-row{margin:13px 0 8px}
@@ -500,7 +500,7 @@ main{min-height:calc(100vh - 150px)}
 .lineup-profile-facts small{color:var(--muted);font-size:11px}.lineup-profile-facts b{font-size:13px}
 @media(max-width:600px){.unified-search{padding:15px}.lineup-profile-facts{grid-template-columns:1fr 1fr}}
 
-/* Simplified homepage header and copy */
+
 .top{min-height:66px;padding:12px 0;border:0!important;box-shadow:none!important}
 .top:before,.top:after{content:none!important;display:none!important}
 .live-hero{padding:20px 0 10px!important}
@@ -510,7 +510,7 @@ main{min-height:calc(100vh - 150px)}
 .coverage-note{display:none!important}
 @media(max-width:620px){.top{min-height:58px;padding:10px 0!important}.live-hero{padding:14px 0 8px!important}.unified-search{margin:14px 0 18px!important}}
 
-/* Match events grouped by half, with clear Arabic event cards. */
+
 .match-event-half{margin:0 0 22px;padding:14px;border:1px solid rgba(255,255,255,.08);border-radius:16px;background:rgba(20,29,46,.55)}
 .match-event-half>h4{display:flex;align-items:center;justify-content:space-between;margin:0 0 12px;padding-bottom:10px;border-bottom:1px solid rgba(255,255,255,.09);font-size:15px;color:#eaf0fb}
 .match-event-half>h4 span{display:inline-grid;place-items:center;min-width:25px;height:25px;padding:0 7px;border-radius:20px;background:rgba(53,210,184,.14);color:#42d5bd;font-size:12px}
@@ -522,7 +522,7 @@ main{min-height:calc(100vh - 150px)}
 .match-event-copy small{font-size:12px;line-height:1.5;color:#929db1;overflow-wrap:anywhere}
 .events-empty{margin:0;padding:12px 2px;font-size:13px}
 
-/* Comfortable pitch zoom controls on touch screens. */
+
 .pitch-zoom-tools{display:flex;justify-content:center;align-items:center;gap:8px;margin:8px 0 12px}
 .pitch-zoom-tools button{min-width:42px;min-height:36px;padding:4px 12px;border:1px solid rgba(255,255,255,.12);border-radius:10px;background:#182338;color:#eaf0fb;font-weight:800;font-size:15px;cursor:pointer;touch-action:manipulation}
 .pitch-zoom-tools button[data-pitch-zoom="reset"]{min-width:64px;font-size:12px;color:#42d5bd}

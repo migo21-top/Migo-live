@@ -58,7 +58,6 @@ function competitionLabel(name, countryCode = '') {
   const raw = String(name || '').trim();
   const n = raw.toLowerCase().replace(/[’']/g, '').replace(/\s+/g, ' ');
   const c = String(countryCode || '').toUpperCase();
-  // Keep divisions distinct before applying generic country league labels.
   if (/\b(segunda|laliga\s*2|la liga 2|segunda division|segunda división|laliga hypermotion|segunda federacion|primera federacion)\b/.test(n)) return 'الدوري الإسباني · الدرجة الثانية';
   if (/\b(bundesliga\s*2|2\.?\s*bundesliga|zweite bundesliga|2 bundesliga)\b/.test(n)) return 'الدوري الألماني · الدرجة الثانية';
   if (/\b(serie b)\b/.test(n)) return 'الدوري الإيطالي · الدرجة الثانية';
@@ -118,8 +117,6 @@ function statusInfo(raw, kickoffIso = '') {
   if (/not.?started|scheduled|upcoming|pre.?match|(^|_)ns($|_)/.test(s)) {
     const kickoff = Date.parse(kickoffIso || '');
     const age = Date.now() - kickoff;
-    // If the provider still returns a pre-match label after the scheduled start,
-    // classify it as in progress for a limited match window (unless postponed).
     if (Number.isFinite(kickoff) && age >= 10 * 60 * 1000 && age <= 4 * 60 * 60 * 1000) return { category: 'live', description: 'مباشرة' };
     return { category: 'upcoming', description: 'لم تبدأ' };
   }
@@ -156,8 +153,6 @@ function matchShape(m, catalogue = []) {
   const rawResult = statusInfo(rawStatus, m.time_utc);
   const st = stateResult.category === 'live' || stateResult.category === 'finished' ? stateResult : rawResult;
   const pair = scorePair(m);
-  // Providers sometimes pre-fill upcoming fixtures with 0-0. Do not present
-  // that placeholder as a real result before kickoff.
   const score = st.category === 'upcoming' ? '—' : pair ? `${pair[0]} - ${pair[1]}` : '—';
   return {
     id: m.id, matchId: m.id, date: m.time_utc || null, startDate: m.time_utc || null,
@@ -210,7 +205,6 @@ function playerImageUrl(...sources) {
       if (typeof candidate === 'string' && /^https?:\/\//i.test(candidate)) return candidate;
       if (candidate && typeof candidate === 'object') queue.push(candidate);
     }
-    // PitchAPI may wrap player media several levels deep or return image arrays.
     for (const [key, child] of Object.entries(value)) {
       if (child && typeof child === 'object' && /player|profile|data|image|photo|media|avatar|picture|person|entity/i.test(key)) queue.push(child);
     }
@@ -238,8 +232,6 @@ function lineupSide(side, team, positions = {}, overrides = {}, profiles = {}) {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push({ ...playerLink(p, positions, overrides, profiles), pitch_x: p.pitch_x, pitch_y: p.pitch_y, is_captain: !!p.is_captain });
   }
-  // PitchAPI coordinates can differ slightly between players on the same line.
-  // Cluster nearby y-coordinates so the UI renders tactical rows instead of one row per player.
   const ordered = starters.map(p => ({ ...playerLink(p, positions, overrides, profiles), pitch_x: Number(p.pitch_x), pitch_y: Number(p.pitch_y), is_captain: !!p.is_captain }))
     .sort((a, b) => (Number.isFinite(a.pitch_y) ? a.pitch_y : 50) - (Number.isFinite(b.pitch_y) ? b.pitch_y : 50));
   const clustered = [];
@@ -256,9 +248,6 @@ function lineupSide(side, team, positions = {}, overrides = {}, profiles = {}) {
     substitutes: (side.subs || []).map(p => ({ ...playerLink(p, positions, overrides, profiles), position: p.position_id == null ? (positions[p.id || p.player_id] || null) : `رمز المركز ${p.position_id}` }))
   };
 }
-// Built-in verified seed entries are intentional: the lineup must remain
-// correctly classified even if the static JSON asset is not served by a
-// deployment or its profile-position fields are missing.
 const BUILTIN_POSITION_OVERRIDES = [
   { name: 'Jonas Urbig', role: 'goalkeeper' },
   { name: 'Alphonso Davies', role: 'defender' },
@@ -281,7 +270,6 @@ async function loadPositionOverrides(request, env) {
       if (candidate) byName[normalizePlayerName(candidate)] = item;
     }
   };
-  // Seed first, then let explicitly maintained asset entries override it.
   BUILTIN_POSITION_OVERRIDES.forEach(add);
   try {
     const assetUrl = new URL('/player-position-overrides.json', request.url);
@@ -290,13 +278,10 @@ async function loadPositionOverrides(request, env) {
       const data = await response.json();
       (Array.isArray(data.manualOverrides) ? data.manualOverrides : []).forEach(add);
     }
-  } catch { /* Built-in verified entries remain available. */ }
+  } catch {  }
   return { byId, byName };
 }
 function normalizeStats(data) {
-  // PitchAPI's /matches/{id}/stats response can be wrapped in data and may
-  // expose group labels as either `group_name` or `name`. Keep the provider's
-  // values intact while normalizing those documented variants for the UI.
   const source = unwrap(data) || {};
   const rawPeriods = Array.isArray(source) ? source : Array.isArray(source.periods) ? source.periods : [];
   const periods = rawPeriods.map((period, index) => ({
@@ -312,7 +297,6 @@ function normalizeStats(data) {
       }))
     }))
   }));
-  // Some fixtures return the same match stats as a flat stats array.
   const stats = Array.isArray(source.stats) ? source.stats.map(item => ({
     key: item.key || item.type || item.name,
     title: item.title || item.name || item.type || item.key,
@@ -428,8 +412,6 @@ function isIsraeliCompetition(item) {
   return ['IL', 'ISR'].includes(code) || /israel|israeli|ישראל/.test(country);
 }
 function supportedLeagues(catalogue) {
-  // PitchAPI's /leagues catalogue is authoritative; Israeli competitions are
-  // excluded here and again at the date-specific UI boundary.
   return catalogue.filter(x => x && x.id && !isIsraeliCompetition(x)).map(x => {
 
     const code = String(x.country_code || x.country?.code || '').toUpperCase();
@@ -470,8 +452,6 @@ export default {
         if (url.pathname === '/api/player-search') {
           const q = (url.searchParams.get('search') || '').trim();
           if (q.length < 2) return json({ data: [], meta: { note: 'اكتب حرفين على الأقل.' } });
-          // API-Football profiles search is documented as a LAST-NAME search (4+ chars).
-          // Sending a full name such as "Cristiano Ronaldo" can return no results.
           const aliases = { 'cr7': 'Ronaldo', 'cristiano': 'Ronaldo', 'lionel': 'Messi', 'lm10': 'Messi', 'ney': 'Neymar', 'neymar jr': 'Neymar' };
           const normalized = q.toLowerCase().replace(/\s+/g, ' ').trim();
           const tokens = (aliases[normalized] || q).split(/\s+/).filter(x => x.length >= 4);
@@ -485,8 +465,6 @@ export default {
                 const player = footballPlayerShape(row);
                 if (player.id) found.set(String(player.id), player);
               }
-              // Profiles search can omit players that are indexed in the
-              // statistics endpoint. Fall back to the documented /players search.
               if (found.size < 25) {
                 try {
                   const statsBody = await footballUpstream(`/players?search=${encodeURIComponent(term)}`, footballKey, ctx, 21600);
@@ -510,8 +488,6 @@ export default {
           let id = url.searchParams.get('id') || '';
           const requestedName = (url.searchParams.get('name') || '').trim();
           const normalizePlayerName = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
-          // Player links from PitchAPI carry PitchAPI IDs, not API-Football IDs.
-          // Resolve every such link by the full player name before requesting a profile.
           if (!/^\d+$/.test(id) && requestedName) {
             const wanted = normalizePlayerName(requestedName);
             const tokens = wanted.split(' ').filter(x => x.length >= 3);
@@ -529,8 +505,6 @@ export default {
                 } catch (_) {}
               }
             }
-            // Never resolve a PitchAPI player to another footballer merely
-            // because the surname and first initial happen to match.
             const scoreName = candidate => {
               const full = normalizePlayerName(candidate?.name || [candidate?.firstname, candidate?.lastname].filter(Boolean).join(' '));
               if (!full) return 0;
@@ -570,9 +544,6 @@ export default {
         const query = normalize(url.searchParams.get('search'));
         if (query.length < 2) return json({ data: [], meta: { note: 'اكتب حرفين على الأقل.' } });
         const catalogue = supportedLeagues(await getCatalogue(key, ctx));
-        // PitchAPI defaults to the current season. Only request the two seasons
-        // the Free plan can read; older catalogue entries cause 403s and waste
-        // rate-limit budget. The default request is retained as a fallback.
         const seasonJobs = catalogue.flatMap(league => {
           const raw = Array.isArray(league.seasons) ? league.seasons : (league.seasons ? [league.seasons] : []);
           const seasons = [...new Set(raw.map(x => {
@@ -582,7 +553,6 @@ export default {
           return [...seasons.map(season => ({ league, season })), { league, season: '' }];
         });
         const settled = [];
-        // Keep concurrency modest: first search may touch every competition.
         for (let i = 0; i < seasonJobs.length; i += 8) {
           const batch = await Promise.allSettled(seasonJobs.slice(i, i + 8).map(async ({ league, season }) => {
             const suffix = season ? `?season=${encodeURIComponent(season)}&status=all` : '?status=all';
@@ -625,7 +595,6 @@ export default {
         const selected = supportedLeagues(catalogue);
         const allCompetitions = selected.filter(x => !isIsraeliCompetition(x));
         if (wantedLeague && !allCompetitions.some(x => x.id === wantedLeague)) return json({ error: 'البطولة المحددة غير موجودة في فهرس PitchAPI.' }, 400);
-        // Cairo's local day can cross two UTC dates; fetch both, then filter back to Cairo's calendar day.
         const utcDates = [shiftDate(selectedDate, -1), selectedDate];
         const responses = await Promise.all(utcDates.map(d => upstream(`/date/${d}?status=all`, key, ctx, 45)));
         const targetIds = new Set(selected.map(x => x.id));
@@ -663,14 +632,10 @@ export default {
           const body = await upstream(`/matches/${id}/stats`, key, ctx, 300);
           return json({ data: normalizeStats(unwrap(body)) });
         }
-        // Match lineups come from PitchAPI only. Preserve prediction status and
-        // never fill incomplete starting XIs by guessing.
         const [body] = await Promise.all([upstream(`/matches/${id}/lineups`, key, ctx, 120)]);
         const data = unwrap(body) || {};
         const allPlayers = [...(data.home?.starters || []), ...(data.away?.starters || []), ...(data.home?.subs || []), ...(data.away?.subs || [])];
         const playerIds = [...new Set(allPlayers.map(p => p?.id || p?.player_id || p?.player?.id || p?.player?.player_id).filter(Boolean))];
-        // Resolve each player's canonical position from PitchAPI's player record.
-        // Cache each profile for a day; position_id on starters is only a grid slot.
         const profileRows = await Promise.all(playerIds.map(async id => {
           try {
             const raw = unwrap(await upstream(`/players/${id}`, key, ctx, 86400)) || {};
@@ -681,8 +646,6 @@ export default {
         const profiles = Object.fromEntries(profileRows);
         const positions = Object.fromEntries(profileRows.map(([id, profile]) => [id, profile.position]));
         const overrides = await loadPositionOverrides(request, env);
-        // Return the provider's actual sheet whether predicted or confirmed.
-        // The UI labels the state explicitly and never invents missing players.
         const availableSide = (side, team) => {
           const starters = Array.isArray(side?.starters) ? side.starters : [];
           return starters.length ? lineupSide(side, team, positions, overrides, profiles) : null;
