@@ -187,11 +187,13 @@
     const walk = (value, path = []) => {
       if (Array.isArray(value)) { value.forEach(v => walk(v, path)); return; }
       if (!value || typeof value !== 'object') return;
-      if (value.key && ('value' in value || 'total' in value)) {
-        const key = String(value.key).toLowerCase();
-        if (value.type !== 'boolean') {
-          const shown = value.total != null && value.total !== value.value ? `${value.value ?? '—'} / ${value.total}` : (value.value ?? value.display_value ?? '—');
-          out.push([statLabels[key] || value.label || value.name || String(value.key).replaceAll('_', ' '), shown]);
+      const metricKey = value.key || value.type || value.name || value.title;
+      if (metricKey && ('value' in value || 'total' in value || 'display_value' in value)) {
+        const key = String(metricKey).toLowerCase();
+        if (value.type !== 'boolean' && value.value_type !== 'boolean') {
+          const metricValue = value.value ?? value.display_value ?? value.total ?? '—';
+          const shown = value.total != null && value.value != null && value.total !== value.value ? `${value.value} / ${value.total}` : metricValue;
+          out.push([statLabels[key] || value.label || value.title || value.name || String(metricKey).replaceAll('_', ' '), shown]);
         }
         return;
       }
@@ -234,8 +236,12 @@
     }).join('')}</div>`;
   }
   async function details(id) {
-    const m = matches.find(x => String(idOf(x)) === String(id)); if (!m) return;
-    const h = homeOf(m), a = awayOf(m); $('modal-title').textContent = `${teamName(h)} ضد ${teamName(a)}`; $('modal-league').innerHTML = `${leagueLogoMarkup(m)}${esc(leagueName(m))}`; hydrateLeagueLogos($('modal-league')); $('modal-body').innerHTML = '<div class="panel">جارٍ تحميل تفاصيل المباراة...</div>'; modal.classList.add('open');
+    const m = matches.find(x => String(idOf(x)) === String(id)); if (!m || !modal) return;
+    const h = homeOf(m), a = awayOf(m);
+    $('modal-title').textContent = `${teamName(h)} ضد ${teamName(a)}`;
+    $('modal-league').innerHTML = `${leagueLogoMarkup(m)}${esc(leagueName(m))}`;
+    $('modal-body').innerHTML = '<div class="panel">جارٍ تحميل تفاصيل المباراة...</div>';
+    modal.classList.add('open');
     try {
       const [detailRaw, lineupsRaw, eventsRaw, statsRaw, playerStatsRaw, liveRaw] = await Promise.all([
         api(`/api/matches/${encodeURIComponent(id)}`).catch(() => null),

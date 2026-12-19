@@ -222,14 +222,33 @@ async function loadPositionOverrides(request, env) {
   return { byId, byName };
 }
 function normalizeStats(data) {
-  const periods = Array.isArray(data?.periods) ? data.periods : [];
-  return { periods: periods.map(period => ({
-    period: period.period,
-    groups: (period.groups || []).map(group => ({
-      name: group.group_name,
-      items: (group.items || []).map(item => ({ key: item.key, title: item.title, home: item.home, away: item.away, format_type: item.format_type }))
+  // PitchAPI's /matches/{id}/stats response can be wrapped in data and may
+  // expose group labels as either `group_name` or `name`. Keep the provider's
+  // values intact while normalizing those documented variants for the UI.
+  const source = unwrap(data) || {};
+  const rawPeriods = Array.isArray(source) ? source : Array.isArray(source.periods) ? source.periods : [];
+  const periods = rawPeriods.map((period, index) => ({
+    period: period.period || period.name || period.title || `الفترة ${index + 1}`,
+    groups: (Array.isArray(period.groups) ? period.groups : []).map(group => ({
+      name: group.group_name || group.name || group.title || 'إحصائيات',
+      items: (Array.isArray(group.items) ? group.items : Array.isArray(group.stats) ? group.stats : []).map(item => ({
+        key: item.key || item.type || item.name || item.title,
+        title: item.title || item.name || item.type || item.key,
+        home: item.home ?? item.home_value ?? item.homeTeam ?? item.values?.home ?? null,
+        away: item.away ?? item.away_value ?? item.awayTeam ?? item.values?.away ?? null,
+        format_type: item.format_type || item.format || null
+      }))
     }))
-  })) };
+  }));
+  // Some fixtures return the same match stats as a flat stats array.
+  const stats = Array.isArray(source.stats) ? source.stats.map(item => ({
+    key: item.key || item.type || item.name,
+    title: item.title || item.name || item.type || item.key,
+    home: item.home ?? item.home_value ?? item.values?.home ?? null,
+    away: item.away ?? item.away_value ?? item.values?.away ?? null,
+    format_type: item.format_type || item.format || null
+  })) : [];
+  return { periods, stats };
 }
 
 function errorResponse(error, status = 502) {
@@ -522,20 +541,23 @@ export default {
               else diagnostics.emptySeasons.push(season);
             }
           }
-          const sumMetric = (section, field) => seasonRows.reduce((sum, item) => sum + (item.statistics || []).reduce((subtotal, stat) => {
-            const value = stat?.[section]?.[field];
-            return subtotal + (typeof value === 'number' && Number.isFinite(value) ? value : 0);
+          // API-Football returns one statistics object per competition/team in a
+          // season. Add those objects across all seasons, but read the legacy
+          // appearances spelling as a fallback (never add both aliases).
+          const numeric = value => value === null || value === undefined || value === '' ? 0 : (Number.isFinite(Number(value)) ? Number(value) : 0);
+          const sumMetric = (section, field, fallbackField = null) => seasonRows.reduce((sum, item) => sum + (item.statistics || []).reduce((subtotal, stat) => {
+            const bucket = stat?.[section] || {};
+            const raw = bucket[field] ?? (fallbackField ? bucket[fallbackField] : undefined);
+            return subtotal + numeric(raw);
           }, 0), 0);
           const careerTotals = {
-            appearances: sumMetric('games', 'appearences') + sumMetric('games', 'appearances'),
+            appearances: sumMetric('games', 'appearences', 'appearances'),
             starts: sumMetric('games', 'lineups'),
             minutes: sumMetric('games', 'minutes'),
             goals: sumMetric('goals', 'total'),
             assists: sumMetric('goals', 'assists'),
             yellowCards: sumMetric('cards', 'yellow'),
-            redCards: sumMetric('cards', 'red'),
-            seasonsCovered: seasonRows.length,
-            seasonsMissing: [...diagnostics.emptySeasons, ...diagnostics.failedSeasons]
+            redCards: sumMetric('cards', 'red')
           };
           const richestPlayer = seasonRows.map(x => x.player).find(x => x && (x.age || x.nationality || x.height || x.weight || x.birth?.date)) || {};
           // If the career endpoint is unavailable, reconstruct club history from
