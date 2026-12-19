@@ -641,16 +641,23 @@ export default {
       if ((match = url.pathname.match(/^\/api\/matches\/([^/]+)\/broadcasts$/))) {
         const id = match[1];
         if (!isId(id, 'm')) return json({ error: 'معرّف المباراة غير صحيح.' }, 400);
-        if (!tvGuideKey) return json({ data: [], available: false });
+        if (!tvGuideKey) return json({ data: [], venue: null, available: false });
         const matchBody = unwrap(await upstream(`/matches/${id}`, key, ctx, 300)) || {};
         const homeName = matchBody.home_team?.name || '';
         const awayName = matchBody.away_team?.name || '';
-        const matchDate = localDate(matchBody.time_utc, TZ);
-        if (!homeName || !awayName || !matchDate) return json({ data: [], available: false });
-        const eventsBody = await tvGuideRequest(`/events?sport=football&date=${encodeURIComponent(matchDate)}&country=EG`, tvGuideKey, 180);
+        const utcDate = String(matchBody.time_utc || '').slice(0, 10);
+        const cairoDate = localDate(matchBody.time_utc, TZ);
+        if (!homeName || !awayName || !utcDate) return json({ data: [], venue: matchBody.venue || null, available: false });
+        const dates = [...new Set([utcDate, cairoDate].filter(dateOnly))];
+        const eventLists = await Promise.all(dates.map(async date => {
+          try {
+            const body = await tvGuideRequest(`/events?sport=football&date=${encodeURIComponent(date)}&country=EG`, tvGuideKey, 180);
+            return arr(unwrap(body));
+          } catch { return []; }
+        }));
         const homeKey = normalizeBroadcastTeam(homeName);
         const awayKey = normalizeBroadcastTeam(awayName);
-        const candidates = arr(unwrap(eventsBody)).filter(event => {
+        const candidates = [...new Map(eventLists.flat().map(event => [event.id, event])).values()].filter(event => {
           const eventHome = normalizeBroadcastTeam(event.home);
           const eventAway = normalizeBroadcastTeam(event.away);
           if (!eventHome || !eventAway) return false;
@@ -659,7 +666,7 @@ export default {
           const timeGap = Math.abs(Date.parse(event.start || '') - Date.parse(matchBody.time_utc || ''));
           return (exact || reverse) && Number.isFinite(timeGap) && timeGap <= 4 * 60 * 60 * 1000;
         });
-        if (!candidates.length) return json({ data: [], available: true });
+        if (!candidates.length) return json({ data: [], venue: matchBody.venue || null, available: true });
         const selectedEvent = candidates.sort((a, b) => Math.abs(Date.parse(a.start) - Date.parse(matchBody.time_utc)) - Math.abs(Date.parse(b.start) - Date.parse(matchBody.time_utc)))[0];
         const broadcastsBody = await tvGuideRequest(`/events/${encodeURIComponent(selectedEvent.id)}/broadcasts?country=EG`, tvGuideKey, 180);
         const broadcasts = arr(unwrap(broadcastsBody)).filter(item => item.country === 'EG' && item.kind === 'live');
@@ -670,7 +677,7 @@ export default {
             return channel.name ? { name: channel.name, logo: channel.logo || null } : null;
           } catch { return null; }
         }));
-        return json({ data: [...new Map(channels.filter(Boolean).map(channel => [channel.name, channel])).values()], available: true });
+        return json({ data: [...new Map(channels.filter(Boolean).map(channel => [channel.name, channel])).values()], venue: selectedEvent.venue || matchBody.venue || null, available: true });
       }
       if ((match = url.pathname.match(/^\/api\/matches\/([^/]+)\/live$/))) {
         const id = match[1]; if (!isId(id, 'm')) return json({ error: 'معرّف المباراة غير صحيح.' }, 400);

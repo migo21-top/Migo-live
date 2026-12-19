@@ -228,11 +228,20 @@
     return `<div class="lineup-box bayern-lineup"><div class="pitch-heading"><b>${esc(teamName(teamObj))}</b><span>${esc(teamObj.formation || 'التشكيل الأساسي')} · ${teamObj.confirmed === true ? 'التشكيلة الرسمية المؤكدة' : 'تشكيلة متوقعة غير مؤكدة'}</span></div><div class="pitch-zoom-tools" aria-label="تكبير وتصغير الملعب"><button type="button" data-pitch-zoom="out" aria-label="تصغير الملعب">−</button><button type="button" data-pitch-zoom="reset">100%</button><button type="button" data-pitch-zoom="in" aria-label="تكبير الملعب">+</button></div><div class="pitch-zoom-viewport"><div class="pitch-zoom-content">${field}</div></div><div class="bench-list"><b>البدلاء</b>${bench}</div><div class="lineup-player-details" data-player-details hidden aria-live="polite"></div></div>`;
   }
 
-  function detailFacts(item, fallback, broadcasts) {
-    const venue = item.venue?.name || item.stadium || fallback?.venue?.name || fallback?.stadium || '';
+  function detailFacts(item, fallback, broadcasts, broadcastVenue) {
+    const venue = item.venue?.name || item.venue?.stadium || item.stadium || fallback?.venue?.name || fallback?.stadium || broadcastVenue?.name || '';
     const channels = rows(broadcasts).map(channel => channel.name).filter(Boolean);
-    const facts = [['الملعب', venue], ['القناة', channels.length ? channels.join('، ') : 'غير متاحة']];
-    return `<div class="match-facts">${facts.map(([k, v]) => `<div><small>${k}</small><b>${esc(v || 'غير متاح')}</b></div>`).join('')}</div>`;
+    const date = item.date || fallback?.date;
+    const facts = [
+      ['البطولة', leagueName(item) || leagueName(fallback)],
+      ['الجولة', item.round || item.round_name],
+      ['الملعب', venue],
+      ['الحكم', typeof item.referee === 'string' ? item.referee : item.referee?.name],
+      ['التوقيت', date ? new Intl.DateTimeFormat('ar-EG', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Cairo' }).format(new Date(date)) : null],
+      ['التاريخ', date ? new Intl.DateTimeFormat('ar-EG', { dateStyle: 'full', timeZone: 'Africa/Cairo' }).format(new Date(date)) : null],
+      ['القناة', channels.length ? channels.join('، ') : 'غير متاحة']
+    ];
+    return `<div class="match-facts">${facts.filter(([key, value]) => value !== undefined && value !== null && value !== '').map(([key, value]) => `<div><small>${key}</small><b>${esc(value)}</b></div>`).join('') || '<p class="muted">تفاصيل إضافية غير متاحة لهذه المباراة.</p>'}</div>`;
   }
   function eventRows(raw, item) {
     const labels = { goal:'هدف', own_goal:'هدف عكسي', penalty:'ركلة جزاء', missed_penalty:'إهدار ركلة جزاء', yellow_card:'بطاقة صفراء', red_card:'بطاقة حمراء', yellow_red_card:'بطاقة صفراء ثانية', substitution:'تبديل', var:'تقنية الفيديو VAR', foul:'خطأ', offside:'تسلل', corner:'ركنية', shot:'تسديدة', save:'تصدي', header:'ضربة رأس' };
@@ -295,7 +304,7 @@
         api(`/api/matches/${encodeURIComponent(id)}/live`).catch(() => null),
         api(`/api/matches/${encodeURIComponent(id)}/broadcasts`).catch(() => null)
       ]);
-      const item = unwrap(detailRaw) || m, lineups = unwrap(lineupsRaw) || {}, liveData = unwrap(liveRaw) || null, broadcasts = unwrap(broadcastsRaw) || [];
+      const item = unwrap(detailRaw) || m, lineups = unwrap(lineupsRaw) || {}, liveData = unwrap(liveRaw) || null, broadcasts = unwrap(broadcastsRaw) || [], broadcastVenue = broadcastsRaw?.venue || null;
       const eventSource = liveData?.events?.length ? { data: liveData.events } : eventsRaw;
       const ev = eventRows(eventSource, item);
       const eventsHtml = eventsHtmlForHalves(ev);
@@ -305,7 +314,7 @@
       const liveClock = liveData?.clock?.display ? ` · ${liveData.clock.display}` : '';
       const liveFreshness = liveData?.stale ? ' · بيانات آخر تحديث محفوظ' : '';
       const shownStats = liveData?.stats?.length ? { data: liveData } : statsRaw;
-      $('modal-body').innerHTML = `<div class="modal-hero match-screen-hero"><div class="modal-team">${image(homeOf(item).logo || h.logo, teamName(homeOf(item)), '', h.id)}<span>${esc(teamName(homeOf(item)))}</span></div><div><div class="modal-score">${esc(matchScore)}</div><div class="muted">${esc(stateText(item))}${esc(liveClock)}${esc(liveFreshness)}<br>${esc(time(m))}</div></div><div class="modal-team">${image(awayOf(item).logo || a.logo, teamName(awayOf(item)), '', a.id)}<span>${esc(teamName(awayOf(item)))}</span></div></div><nav class="match-screen-tabs" role="tablist"><button class="match-screen-tab active" data-match-tab="details" type="button">التفاصيل</button><button class="match-screen-tab" data-match-tab="lineups" type="button">التشكيل المتوقع</button><button class="match-screen-tab" data-match-tab="events" type="button">الأحداث</button><button class="match-screen-tab" data-match-tab="stats" type="button">إحصائيات الفريقين</button></nav><section class="match-screen-panel active" data-match-panel="details"><h3>تفاصيل المباراة</h3>${detailFacts(item, m, broadcasts)}</section><section class="match-screen-panel" data-match-panel="lineups"><h3>التشكيلات</h3>${lineupsHtml}</section><section class="match-screen-panel" data-match-panel="events"><h3>أحداث المباراة</h3>${eventsHtml}</section><section class="match-screen-panel" data-match-panel="stats"><h3>إحصائيات الفريقين</h3>${statsHtml(shownStats)}</section>`;
+      $('modal-body').innerHTML = `<div class="modal-hero match-screen-hero"><div class="modal-team">${image(homeOf(item).logo || h.logo, teamName(homeOf(item)), '', h.id)}<span>${esc(teamName(homeOf(item)))}</span></div><div><div class="modal-score">${esc(matchScore)}</div><div class="muted">${esc(stateText(item))}${esc(liveClock)}${esc(liveFreshness)}<br>${esc(time(m))}</div></div><div class="modal-team">${image(awayOf(item).logo || a.logo, teamName(awayOf(item)), '', a.id)}<span>${esc(teamName(awayOf(item)))}</span></div></div><nav class="match-screen-tabs" role="tablist"><button class="match-screen-tab active" data-match-tab="details" type="button">التفاصيل</button><button class="match-screen-tab" data-match-tab="lineups" type="button">التشكيل المتوقع</button><button class="match-screen-tab" data-match-tab="events" type="button">الأحداث</button><button class="match-screen-tab" data-match-tab="stats" type="button">إحصائيات الفريقين</button></nav><section class="match-screen-panel active" data-match-panel="details"><h3>تفاصيل المباراة</h3>${detailFacts(item, m, broadcasts, broadcastVenue)}</section><section class="match-screen-panel" data-match-panel="lineups"><h3>التشكيلات</h3>${lineupsHtml}</section><section class="match-screen-panel" data-match-panel="events"><h3>أحداث المباراة</h3>${eventsHtml}</section><section class="match-screen-panel" data-match-panel="stats"><h3>إحصائيات الفريقين</h3>${statsHtml(shownStats)}</section>`;
       $('modal-body').querySelectorAll('[data-match-tab]').forEach(button => button.addEventListener('click', () => { const key = button.dataset.matchTab; $('modal-body').querySelectorAll('[data-match-tab]').forEach(x => x.classList.toggle('active', x === button)); $('modal-body').querySelectorAll('[data-match-panel]').forEach(x => x.classList.toggle('active', x.dataset.matchPanel === key)); }));
       $('modal-body').querySelectorAll('[data-lineup-team]').forEach(button => button.addEventListener('click', () => { const key = button.dataset.lineupTeam; $('modal-body').querySelectorAll('[data-lineup-team]').forEach(x => x.classList.toggle('active', x === button)); $('modal-body').querySelectorAll('[data-lineup-panel]').forEach(x => x.classList.toggle('active', x.dataset.lineupPanel === key)); }));
       $('modal-body').querySelectorAll('[data-pitch-zoom]').forEach(button => button.addEventListener('click', () => {
