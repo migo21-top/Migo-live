@@ -204,12 +204,16 @@ function playerImageUrl(...sources) {
     const value = queue.shift();
     if (!value || typeof value !== 'object' || seen.has(value)) continue;
     seen.add(value);
-    for (const key of ['image_url','photo_url','photoUrl','imageUrl','avatar_url','avatar','photo','image','picture','logo','url','src','original','large','default']) {
+    if (Array.isArray(value)) { queue.push(...value); continue; }
+    for (const key of ['image_url','photo_url','photoUrl','imageUrl','avatar_url','avatar','photo','image','picture','logo','url','src','original','large','default','medium','thumbnail','profile_image','headshot','player_image']) {
       const candidate = value[key];
       if (typeof candidate === 'string' && /^https?:\/\//i.test(candidate)) return candidate;
       if (candidate && typeof candidate === 'object') queue.push(candidate);
     }
-    for (const key of ['player','profile','data','images','media','picture','photos','avatar']) if (value[key] && typeof value[key] === 'object') queue.push(value[key]);
+    // PitchAPI may wrap player media several levels deep or return image arrays.
+    for (const [key, child] of Object.entries(value)) {
+      if (child && typeof child === 'object' && /player|profile|data|image|photo|media|avatar|picture|person|entity/i.test(key)) queue.push(child);
+    }
   }
   return null;
 }

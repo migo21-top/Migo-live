@@ -37,10 +37,13 @@
   function category(m) {
     const s = `${m?.state?.category || ''} ${m?.status?.short || ''} ${stateText(m)}`.toLowerCase().replace(/[_-]+/g, ' ');
     if (/cancel|ملغاة|abandon|finished|full.?time|ended|final|انتهت|awarded|(^|\s)ft($|\s)/.test(s)) return 'finished';
-    // Explicit pre-match states must be checked before live states: "not started"
-    // contains the word "started" but is not a live match.
-    if (/not\s*started|notstarted|(^|\s)ns($|\s)|scheduled|pre.?match|لم تبدأ|لم تبدأ بعد|لم تبدأ المباراة|مجدولة|لم تنطلق|postponed|مؤجلة/.test(s)) return 'upcoming';
-    if (/live|in.?play|in.?progress|first.?half|second.?half|half.?time|extra.?time|penalt|مباشرة|جارية|(^|\s)(1h|2h|ht|started|playing|ongoing)($|\s)/.test(s)) return 'live';
+    // Prefer the normalized live state/description over a stale raw NS status.
+    if (String(m?.state?.category || '').toLowerCase() === 'live' || /مباشرة|جارية|\blive\b|in.?play|in.?progress|first.?half|second.?half|half.?time|extra.?time|penalt|(^|\s)(1h|2h|ht|playing|ongoing)($|\s)/.test(s)) return 'live';
+    if (/not\s*started|notstarted|(^|\s)ns($|\s)|scheduled|pre.?match|لم تبدأ|لم تبدأ بعد|لم تبدأ المباراة|مجدولة|لم تنطلق|postponed|مؤجلة/.test(s)) {
+      const start = kickoff(m), age = Date.now() - start;
+      if (start && age >= 10 * 60 * 1000 && age <= 4 * 60 * 60 * 1000) return 'live';
+      return 'upcoming';
+    }
     return 'upcoming';
   }
   const kickoff = m => { const n = Date.parse(m?.date || m?.startDate || ''); return Number.isFinite(n) ? n : 0; };
@@ -300,7 +303,7 @@
         api(`/api/lineups/${encodeURIComponent(id)}`).catch(() => null),
         api(`/api/events/${encodeURIComponent(id)}`).catch(() => null),
         api(`/api/statistics/${encodeURIComponent(id)}`).catch(() => null),
-        category(m) === 'live' ? api(`/api/matches/${encodeURIComponent(id)}/live`).catch(() => null) : Promise.resolve(null)
+        api(`/api/matches/${encodeURIComponent(id)}/live`).catch(() => null)
       ]);
       const item = unwrap(detailRaw) || m, lineups = unwrap(lineupsRaw) || {}, liveData = unwrap(liveRaw) || null;
       const eventSource = liveData?.events?.length ? { data: liveData.events } : eventsRaw;
@@ -361,7 +364,7 @@
       if (modalCard) modalCard.scrollTop = 0;
       hydrateTeamLogos($('modal-body'));
       // Refresh score, events and statistics automatically while this match is open.
-      if (category(m) === 'live') {
+      {
         const refreshLiveMatch = async () => {
           if (!modal.classList.contains('open') || String($('modal-title').textContent) !== `${teamName(h)} ضد ${teamName(a)}`) return;
           const [liveUpdate, eventsUpdate, statsUpdate, matchUpdate] = await Promise.all([
@@ -372,12 +375,19 @@
           ]);
           const liveValue = unwrap(liveUpdate) || {};
           const latestMatch = unwrap(matchUpdate) || m;
+          const currentCategory = category(latestMatch);
+          const matchCard = list.querySelector(`.live-match[data-id=\"${CSS.escape(String(id))}\"]`);
+          if (matchCard) {
+            matchCard.dataset.live = currentCategory === 'live' ? '1' : '0';
+            const badge = matchCard.querySelector('.live-badge');
+            if (badge) { badge.classList.toggle('is-live', currentCategory === 'live'); badge.classList.toggle('is-finished', currentCategory === 'finished'); badge.textContent = currentCategory === 'live' ? '● مباشرة' : currentCategory === 'finished' ? 'انتهت' : 'لم تبدأ'; }
+          }
           const scoreValue = liveScoreValue(liveUpdate) || score(latestMatch);
           const scoreNode = $('modal-body').querySelector('.modal-score');
           if (scoreNode && scoreValue) scoreNode.textContent = scoreValue;
           const eventSourceLatest = liveValue.events?.length ? { data: liveValue.events } : eventsUpdate;
           const eventPanel = $('modal-body').querySelector('[data-match-panel="events"]');
-          if (eventPanel && eventsUpdate) eventPanel.innerHTML = `<h3>أحداث المباراة</h3>${eventsHtmlForHalves(eventRows(eventSourceLatest, latestMatch))}`;
+          if (eventPanel && (eventsUpdate || liveValue.events)) eventPanel.innerHTML = `<h3>أحداث المباراة</h3>${eventsHtmlForHalves(eventRows(eventSourceLatest, latestMatch))}`;
           const statsPanel = $('modal-body').querySelector('[data-match-panel="stats"]');
           if (statsPanel && (statsUpdate || liveValue.stats)) statsPanel.innerHTML = `<h3>إحصائيات الفريقين</h3>${statsHtml(liveValue.stats?.length ? { data: liveValue } : statsUpdate)}`;
           // Keep the visible match card in sync as well.
