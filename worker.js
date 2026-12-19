@@ -95,17 +95,14 @@ function leagueRef(league, catalogue = []) {
     country_code: countryCode
   };
 }
-function statusInfo(raw, kickoffUtc) {
+function statusInfo(raw) {
   const s = String(raw || '').toLowerCase().replace(/[\s-]+/g, '_');
-  if (/postpon/.test(s)) return { category: 'finished', description: 'مؤجلة' };
+  // Trust the provider's explicit fixture state. Kickoff time alone is not
+  // proof that a match has started (delays, postponements and stale schedules).
+  if (/postpon/.test(s)) return { category: 'upcoming', description: 'مؤجلة' };
   if (/cancel|abandon/.test(s)) return { category: 'finished', description: 'ملغاة' };
   if (/finished|full.?time|after.?penalt|awarded|ended|(^|_)ft($|_)/.test(s)) return { category: 'finished', description: 'انتهت' };
   if (/live|in.?play|in.?progress|first.?half|second.?half|half.?time|extra.?time|penalt|(^|_)(1h|2h|ht)($|_)/.test(s)) return { category: 'live', description: 'مباشرة' };
-  // Some fixture feeds keep a scheduled/NS label after kickoff. Use the UTC
-  // kickoff as a fallback for the normal match window, unless the feed says ended.
-  const kickoff = Date.parse(kickoffUtc || '');
-  const elapsed = Date.now() - kickoff;
-  if (Number.isFinite(kickoff) && elapsed >= -2 * 60_000 && elapsed <= 4.5 * 60 * 60_000) return { category: 'live', description: 'مباشرة' };
   if (/not.?started|scheduled|upcoming|(^|_)ns($|_)/.test(s)) return { category: 'upcoming', description: 'لم تبدأ' };
   return { category: 'upcoming', description: 'لم تبدأ' };
 }
@@ -134,7 +131,7 @@ function scorePair(source) {
 function matchShape(m, catalogue = []) {
   const home = teamRef(m.home_team), away = teamRef(m.away_team), league = leagueRef(m.league, catalogue);
   const rawStatus = typeof m.status === 'string' ? m.status : (m.status?.short || m.status?.code || m.status?.name || m.status?.description || '');
-  const st = statusInfo(rawStatus, m.time_utc);
+  const st = statusInfo(rawStatus);
   const pair = scorePair(m);
   // Providers sometimes pre-fill upcoming fixtures with 0-0. Do not present
   // that placeholder as a real result before kickoff.

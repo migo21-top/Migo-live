@@ -22,13 +22,11 @@
   const stateText = m => String(m?.state?.description || m?.status?.description || m?.status || 'غير معروف');
   function category(m) {
     const s = `${m?.state?.category || ''} ${m?.status?.short || ''} ${stateText(m)}`.toLowerCase();
-    if (/postponed|مؤجلة|cancel|ملغاة|abandon/.test(s)) return 'finished';
-    if (/finished|full.?time|ended|final|انتهت|awarded|(^|\s)ft($|\s)/.test(s)) return 'finished';
-    if (/live|in.?play|started|first.?half|second.?half|half.?time|extra.?time|penalt|مباشرة|جارية|(^|\s)(1h|2h|ht)($|\s)/.test(s)) return 'live';
-    // A few fixtures retain NS/scheduled status after kickoff. Infer live only
-    // during the expected match window, and never override a finished status.
-    const start = kickoff(m), elapsed = Date.now() - start;
-    if (start && elapsed >= -2 * 60_000 && elapsed <= 4.5 * 60 * 60_000) return 'live';
+    if (/postponed|مؤجلة/.test(s)) return 'upcoming';
+    if (/cancel|ملغاة|abandon|finished|full.?time|ended|final|انتهت|awarded|(^|\s)ft($|\s)/.test(s)) return 'finished';
+    if (/live|in.?play|in.?progress|started|first.?half|second.?half|half.?time|extra.?time|penalt|مباشرة|جارية|(^|\s)(1h|2h|ht)($|\s)/.test(s)) return 'live';
+    // Never promote a scheduled/NS fixture to Live based only on its kickoff
+    // timestamp: kickoff can be delayed and provider schedules can be stale.
     return 'upcoming';
   }
   const kickoff = m => { const n = Date.parse(m?.date || m?.startDate || ''); return Number.isFinite(n) ? n : 0; };
@@ -273,6 +271,8 @@
     $('modal-title').textContent = `${teamName(h)} ضد ${teamName(a)}`;
     $('modal-league').innerHTML = `${leagueLogoMarkup(m)}${esc(leagueName(m))}`;
     $('modal-body').innerHTML = '<div class="panel">جارٍ تحميل تفاصيل المباراة...</div>';
+    const modalCard = modal.querySelector('.modal-card');
+    if (modalCard) modalCard.scrollTop = 0;
     modal.classList.add('open');
     try {
       const [detailRaw, lineupsRaw, eventsRaw, statsRaw, liveRaw] = await Promise.all([
@@ -324,6 +324,9 @@
           panel.querySelector('.lineup-profile-close')?.addEventListener('click', () => { panel.hidden = true; });
         } catch (err) { panel.innerHTML = `<p class="muted">تعذر تحميل بيانات اللاعب: ${esc(err.message)}</p><button type="button" class="lineup-profile-close">إغلاق</button>`; panel.querySelector('button')?.addEventListener('click', () => { panel.hidden = true; }); }
       });
+      const tabs = $('modal-body').querySelector('.match-screen-tabs');
+      if (tabs) tabs.scrollLeft = 0;
+      if (modalCard) modalCard.scrollTop = 0;
       hydrateTeamLogos($('modal-body'));
     } catch (e) { $('modal-body').innerHTML = `<div class="panel">تعذر تحميل التفاصيل: ${esc(e.message)}</div>`; }
   }
