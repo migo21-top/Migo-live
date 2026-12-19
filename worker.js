@@ -455,9 +455,15 @@ export default {
       try {
         const body = await footballUpstream(`/leagues?search=${encodeURIComponent(name)}`, footballKey, ctx, 86400);
         const rows = Array.isArray(body?.response) ? body.response : [];
-        const norm = x => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-        const exact = rows.find(x => norm(x?.league?.name) === norm(name)) || rows.find(x => norm(x?.league?.name).includes(norm(name)) || norm(name).includes(norm(x?.league?.name)));
-        return json({ data: { logo: exact?.league?.logo || null } });
+        const norm = x => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
+        const wanted = norm(name);
+        const exact = rows.find(x => norm(x?.league?.name) === wanted);
+        const tokenMatch = rows.find(x => {
+          const candidate = norm(x?.league?.name);
+          return candidate && wanted && candidate.split(' ').sort().join(' ') === wanted.split(' ').sort().join(' ');
+        });
+        const match = exact || tokenMatch;
+        return json({ data: { logo: match?.league?.logo || null, leagueId: match?.league?.id || null } });
       } catch (_) { return json({ data: { logo: null } }); }
     }
     if (url.pathname.startsWith('/api/player-')) {
@@ -525,18 +531,17 @@ export default {
                 } catch (_) {}
               }
             }
+            // Never resolve a PitchAPI player to another footballer merely
+            // because the surname and first initial happen to match.
             const scoreName = candidate => {
               const full = normalizePlayerName(candidate?.name || [candidate?.firstname, candidate?.lastname].filter(Boolean).join(' '));
               if (!full) return 0;
               if (full === wanted) return 100;
-              const a = wanted.split(' '), b = full.split(' ');
-              if (a.length > 1 && b.length > 1 && a[0] === b[0] && a[a.length - 1] === b[b.length - 1]) return 96;
-              if (a.length > 1 && b.length > 1 && a[a.length - 1] === b[b.length - 1] && a[0][0] === b[0][0]) return 90;
-              const overlap = a.filter(t => b.includes(t)).length;
-              return overlap >= 2 && overlap === Math.min(a.length, b.length) ? 82 : 0;
+              const a = wanted.split(' ').sort().join(' '), b = full.split(' ').sort().join(' ');
+              return a === b ? 98 : 0;
             };
-            const ranked = [...candidates.values()].map(player => ({ player, score: scoreName(player) })).filter(x => x.score >= 90).sort((a,b) => b.score-a.score);
-            if (ranked.length && (ranked.length === 1 || ranked[0].score > ranked[1].score)) id = String(ranked[0].player.id);
+            const ranked = [...candidates.values()].map(player => ({ player, score: scoreName(player) })).filter(x => x.score >= 98).sort((a,b) => b.score-a.score);
+            if (ranked.length === 1) id = String(ranked[0].player.id);
           }
           if (!/^\d+$/.test(id)) return json({ error: `لم أجد تطابقًا موثوقًا في API-Football للاعب: ${requestedName || 'اللاعب'}. لن أعرض بيانات لاعب آخر بالخطأ.` }, 404);
           const diagnostics = { profileFound: false, seasonsFound: [], loadedSeasons: [], emptySeasons: [], optionalErrors: [] };
