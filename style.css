@@ -429,3 +429,10 @@ main{min-height:calc(100vh - 150px)}
 .bayern-player-name{max-width:100%;font-size:clamp(9px,1vw,11px);font-weight:800;line-height:1.2;overflow-wrap:anywhere;background:rgba(5,18,12,.42);padding:2px 4px;border-radius:4px}
 .bayern-lineup .bench-list{padding-top:10px;border-top:1px solid var(--line)}
 @media(max-width:700px){.lineups-pitches{grid-template-columns:1fr}.bayern-pitch{height:500px}.bayern-line{padding:0 1px}.bayern-player{gap:3px;max-width:74px}.bayern-player-avatar{width:31px;height:31px}.bayern-player-name{font-size:9px}}
+
+/* Exact PitchAPI lineup coordinates: render every club on the same vertical pitch. */
+.bayern-pitch{position:relative;overflow:hidden;isolation:isolate}
+.bayern-lineup-slot{position:absolute;z-index:2;transform:translate(-50%,-50%);width:clamp(62px,13%,104px);display:flex;justify-content:center;}
+.bayern-lineup-slot .bayern-player{width:100%;max-width:100%;flex:0 1 auto;}
+.bayern-lineup-slot .bayern-player-name{max-width:100%;}
+@media(max-width:700px){.bayern-lineup-slot{width:clamp(52px,16%,78px)}.bayern-lineup-slot .bayern-player-name{font-size:9px}}
