@@ -229,13 +229,15 @@
   }
 
   function detailFacts(item, fallback, broadcasts, broadcastVenue) {
-    const venue = item.venue?.name || item.venue?.stadium || item.stadium || fallback?.venue?.name || fallback?.stadium || broadcastVenue?.name || '';
+    const venueValue = item.venue || item.stadium || fallback?.venue || fallback?.stadium || broadcastVenue || '';
+    const venue = typeof venueValue === 'string' ? venueValue : venueValue?.name || venueValue?.stadium || venueValue?.ground || venueValue?.venue_name || '';
+    const venueDisplay = venue || 'غير متاح';
     const channels = rows(broadcasts).map(channel => channel.name).filter(Boolean);
     const date = item.date || fallback?.date;
     const facts = [
       ['البطولة', leagueName(item) || leagueName(fallback)],
       ['الجولة', item.round || item.round_name],
-      ['الملعب', venue],
+      ['الملعب', venueDisplay],
       ['الحكم', typeof item.referee === 'string' ? item.referee : item.referee?.name],
       ['التوقيت', date ? new Intl.DateTimeFormat('ar-EG', { hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Cairo' }).format(new Date(date)) : null],
       ['التاريخ', date ? new Intl.DateTimeFormat('ar-EG', { dateStyle: 'full', timeZone: 'Africa/Cairo' }).format(new Date(date)) : null],
@@ -302,7 +304,7 @@
         api(`/api/events/${encodeURIComponent(id)}`).catch(() => null),
         api(`/api/statistics/${encodeURIComponent(id)}`).catch(() => null),
         api(`/api/matches/${encodeURIComponent(id)}/live`).catch(() => null),
-        api(`/api/matches/${encodeURIComponent(id)}/broadcasts`).catch(() => null)
+        api(`/api/matches/${encodeURIComponent(id)}/broadcasts?home=${encodeURIComponent(teamName(h))}&away=${encodeURIComponent(teamName(a))}&date=${encodeURIComponent(m.date || m.startDate || '')}&venue=${encodeURIComponent(typeof m.venue === 'string' ? m.venue : m.venue?.name || '')}`).catch(() => null)
       ]);
       const item = unwrap(detailRaw) || m, lineups = unwrap(lineupsRaw) || {}, liveData = unwrap(liveRaw) || null, broadcasts = unwrap(broadcastsRaw) || [], broadcastVenue = broadcastsRaw?.venue || null;
       const eventSource = liveData?.events?.length ? { data: liveData.events } : eventsRaw;
