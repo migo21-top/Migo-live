@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "purpose": "Goalkeeper classification overrides for PLAYR lineups",
+  "authoritativeSource": "PitchAPI GET /v1/players/{id} position field",
+  "matching": "Player ID first; normalized exact name only as a manual override",
+  "manualOverrides": [
+    {
+      "name": "Jonas Urbig",
+      "role": "goalkeeper",
+      "note": "Seeded from the Bayern Munich lineup example supplied for this fix; the live PitchAPI player profile remains authoritative."
+    }
+  ],
+  "important": "This is an override registry, not a claimed exhaustive list of all goalkeepers in 77 competitions. PLAYR resolves the current match squad from PitchAPI player profiles and caches each profile for 24 hours."
+}

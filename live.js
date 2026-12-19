@@ -96,53 +96,30 @@
     const players = rows.flat();
     if (!players.length) return `<div class="lineup-box"><h4>${esc(teamName(teamObj))}</h4><p class="muted">لم يتم الإعلان عن التشكيلة الرسمية بعد، أو أن بياناتها غير مكتملة.</p></div>`;
 
-    // The API's starter position_id is a formation-grid slot, not a role.
-    // Trust coordinate rows produced by the Worker and classify only the
-    // two outer lines as keeper/attack; combine all central lines as midfield.
+    // Goalkeepers are identified from the canonical player profile, never
+    // from starter position_id (which PitchAPI defines as a formation slot).
     const formation = String(teamObj.formation || '').split('-').map(Number).filter(n => Number.isInteger(n) && n > 0);
-    let orderedRows = rows;
-    if (players.every(p => Number.isFinite(Number(p.pitch_y)) && Number(p.pitch_y) >= 0 && Number(p.pitch_y) <= 1)) {
-      const byY = [...players].sort((a,b) => Number(a.pitch_y) - Number(b.pitch_y));
-      const clusters = [];
-      for (const p of byY) {
-        const y = Number(p.pitch_y);
-        let cluster = clusters.find(r => Math.abs(r.center-y) <= 0.12);
-        if (!cluster) { cluster = { center:y, players:[] }; clusters.push(cluster); }
-        cluster.players.push(p);
-        cluster.center = cluster.players.reduce((sum,x)=>sum+Number(x.pitch_y),0)/cluster.players.length;
+    const keeper = players.filter(p => p.role === 'goalkeeper');
+    const fieldPlayers = players.filter(p => p.role !== 'goalkeeper');
+    let defence = [], midfield = [], attack = [];
+    if (keeper.length === 1 && fieldPlayers.length === 10 && formation.reduce((a,b)=>a+b,0) === 10) {
+      const validCoords = fieldPlayers.every(p => Number.isFinite(Number(p.pitch_y)) && Number(p.pitch_y) >= 0 && Number(p.pitch_y) <= 1);
+      if (validCoords) {
+        const keeperY = Number(keeper[0].pitch_y);
+        const ordered = [...fieldPlayers].sort((a,b) => Math.abs(Number(a.pitch_y)-keeperY) - Math.abs(Number(b.pitch_y)-keeperY));
+        const lines = [];
+        let offset = 0;
+        for (const count of formation) { lines.push(ordered.slice(offset, offset + count)); offset += count; }
+        // Reorder each tactical line laterally for a stable pitch presentation.
+        lines.forEach(line => line.sort((a,b)=>Number(a.pitch_x)-Number(b.pitch_x)));
+        defence = lines[0] || [];
+        midfield = lines.slice(1,-1).flat();
+        attack = lines[lines.length-1] || [];
       }
-      const counts = clusters.map(r=>r.players.length);
-      const expected = formation.length ? [1, ...formation] : [];
-      const reverseExpected = formation.length ? [...formation, 1] : [];
-      const matches = (a,b) => a.length===b.length && a.every((n,i)=>n===b[i]);
-      if (matches(counts, expected)) orderedRows = clusters.map(r=>r.players);
-      else if (matches(counts, reverseExpected)) orderedRows = [...clusters].reverse().map(r=>r.players);
-      else orderedRows = clusters.map(r=>r.players);
     }
-
-    let keeper = [], defence = [], midfield = [], attack = [];
-    if (orderedRows.length >= 3 && orderedRows[0].length === 1) {
-      keeper = orderedRows[0];
-      const field = orderedRows.slice(1);
-      if (field.length >= 3) {
-        defence = field[0];
-        attack = field[field.length - 1];
-        midfield = field.slice(1, -1).flat();
-      } else {
-        // A short/partial lineup: avoid inventing roles for the missing lines.
-        defence = field[0] || [];
-        midfield = field.slice(1).flat();
-      }
-    } else if (orderedRows.length >= 3 && orderedRows[orderedRows.length-1].length === 1) {
-      keeper = orderedRows[orderedRows.length-1];
-      const field = orderedRows.slice(0,-1).reverse();
-      defence = field[0] || [];
-      attack = field[field.length-1] || [];
-      midfield = field.slice(1,-1).flat();
-    } else {
-      // No reliable keeper row in provider data: do not mislabel a striker.
-      // Show all players in their coordinate order under a neutral heading.
-      midfield = orderedRows.flat();
+    if (keeper.length !== 1 || fieldPlayers.length !== 10 || formation.reduce((a,b)=>a+b,0) !== 10 || !defence.length) {
+      // Do not misclassify all players as midfield when the profile data is incomplete.
+      return `<div class="lineup-box"><h4>${esc(teamName(teamObj))}</h4><p class="muted">التشكيلة رسمية، لكن بيانات المراكز غير مكتملة من المصدر؛ لن نخمن توزيع اللاعبين.</p><div class="bench-list">${players.map(p=>`<span>${esc(p.number ?? '—')} · ${esc(p.name)}</span>`).join('')}</div></div>`;
     }
     const numberName = p => `<li><span class="lineup-number">${esc(p.number ?? '—')}</span><span>${esc(p.name || 'لاعب')}</span></li>`;
     const sections = [

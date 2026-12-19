@@ -103,21 +103,24 @@ function matchShape(m, catalogue = []) {
     score: { current: score }, rawStatus: m.status || null, venue: m.venue || null
   };
 }
-function playerLink(p) {
-  return { id: p?.id || p?.player_id || null, name: p?.name || p?.full_name || 'لاعب', image_url: p?.image_url || null, number: p?.shirt_number ?? p?.number ?? null, position_id: p?.position_id ?? null };
+function playerLink(p, positions = {}) {
+  const id = p?.id || p?.player_id || null;
+  const position = positions[id] || p?.position || null;
+  const isGoalkeeper = /goal.?keeper|keeper|حارس/i.test(String(position || ''));
+  return { id, name: p?.name || p?.full_name || 'لاعب', image_url: p?.image_url || null, number: p?.shirt_number ?? p?.number ?? null, position_id: p?.position_id ?? null, position, role: isGoalkeeper ? 'goalkeeper' : null };
 }
-function lineupSide(side, team) {
+function lineupSide(side, team, positions = {}) {
   if (!side) return null;
   const starters = Array.isArray(side.starters) ? side.starters : [];
   const groups = new Map();
   for (const p of starters) {
     const key = Number.isFinite(Number(p.pitch_y)) ? Number(p.pitch_y).toFixed(3) : '0';
     if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push({ ...playerLink(p), pitch_x: p.pitch_x, pitch_y: p.pitch_y, is_captain: !!p.is_captain });
+    groups.get(key).push({ ...playerLink(p, positions), pitch_x: p.pitch_x, pitch_y: p.pitch_y, is_captain: !!p.is_captain });
   }
   // PitchAPI coordinates can differ slightly between players on the same line.
   // Cluster nearby y-coordinates so the UI renders tactical rows instead of one row per player.
-  const ordered = starters.map(p => ({ ...playerLink(p), pitch_x: Number(p.pitch_x), pitch_y: Number(p.pitch_y), is_captain: !!p.is_captain }))
+  const ordered = starters.map(p => ({ ...playerLink(p, positions), pitch_x: Number(p.pitch_x), pitch_y: Number(p.pitch_y), is_captain: !!p.is_captain }))
     .sort((a, b) => (Number.isFinite(a.pitch_y) ? a.pitch_y : 50) - (Number.isFinite(b.pitch_y) ? b.pitch_y : 50));
   const clustered = [];
   for (const player of ordered) {
@@ -130,7 +133,7 @@ function lineupSide(side, team) {
     id: team?.id || null, name: team?.name || 'الفريق', logo: team?.image_url || null,
     formation: side.formation || '', confirmed: !!side.confirmed, lineupType: side.lineup_type || null,
     coach: side.coach?.name || null, initialLineup,
-    substitutes: (side.subs || []).map(p => ({ ...playerLink(p), position: p.position_id == null ? null : `رمز المركز ${p.position_id}` }))
+    substitutes: (side.subs || []).map(p => ({ ...playerLink(p, positions), position: p.position_id == null ? (positions[p.id || p.player_id] || null) : `رمز المركز ${p.position_id}` }))
   };
 }
 function normalizeStats(data) {
@@ -443,11 +446,20 @@ export default {
         // (confirmed:false), and never fill incomplete starting XIs by guessing.
         const [body] = await Promise.all([upstream(`/matches/${id}/lineups`, key, ctx, 120)]);
         const data = unwrap(body) || {};
+        const allPlayers = [...(data.home?.starters || []), ...(data.away?.starters || []), ...(data.home?.subs || []), ...(data.away?.subs || [])];
+        const playerIds = [...new Set(allPlayers.map(p => p?.id || p?.player_id).filter(Boolean))];
+        // Resolve each player's canonical position from PitchAPI's player record.
+        // Cache each profile for a day; position_id on starters is only a grid slot.
+        const profileRows = await Promise.all(playerIds.map(async id => {
+          try { const profile = unwrap(await upstream(`/players/${id}`, key, ctx, 86400)) || {}; return [id, profile.position || profile.position_name || profile.position_group || '']; }
+          catch { return [id, '']; }
+        }));
+        const positions = Object.fromEntries(profileRows);
         const officialSide = (side, team) => {
           if (side?.confirmed !== true) return null;
           const starters = Array.isArray(side.starters) ? side.starters : [];
           if (starters.length !== 11) return null;
-          return lineupSide(side, team);
+          return lineupSide(side, team, positions);
         };
         const homeTeam = officialSide(data.home, data.home_team);
         const awayTeam = officialSide(data.away, data.away_team);
