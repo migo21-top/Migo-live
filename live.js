@@ -98,26 +98,12 @@
 
     // Goalkeepers are identified from the canonical player profile, never
     // from starter position_id (which PitchAPI defines as a formation slot).
-    const formation = String(teamObj.formation || '').split('-').map(Number).filter(n => Number.isInteger(n) && n > 0);
     const keeper = players.filter(p => p.role === 'goalkeeper');
     const fieldPlayers = players.filter(p => p.role !== 'goalkeeper');
-    let defence = [], midfield = [], attack = [];
-    if (keeper.length === 1 && fieldPlayers.length === 10 && formation.reduce((a,b)=>a+b,0) === 10) {
-      const validCoords = fieldPlayers.every(p => Number.isFinite(Number(p.pitch_y)) && Number(p.pitch_y) >= 0 && Number(p.pitch_y) <= 1);
-      if (validCoords) {
-        const keeperY = Number(keeper[0].pitch_y);
-        const ordered = [...fieldPlayers].sort((a,b) => Math.abs(Number(a.pitch_y)-keeperY) - Math.abs(Number(b.pitch_y)-keeperY));
-        const lines = [];
-        let offset = 0;
-        for (const count of formation) { lines.push(ordered.slice(offset, offset + count)); offset += count; }
-        // Reorder each tactical line laterally for a stable pitch presentation.
-        lines.forEach(line => line.sort((a,b)=>Number(a.pitch_x)-Number(b.pitch_x)));
-        defence = lines[0] || [];
-        midfield = lines.slice(1,-1).flat();
-        attack = lines[lines.length-1] || [];
-      }
-    }
-    if (keeper.length !== 1 || fieldPlayers.length !== 10 || formation.reduce((a,b)=>a+b,0) !== 10 || !defence.length) {
+    const defence = players.filter(p => p.role === 'defender');
+    const midfield = players.filter(p => p.role === 'midfielder');
+    const attack = players.filter(p => p.role === 'forward');
+    if (keeper.length !== 1 || fieldPlayers.length !== 10 || defence.length + midfield.length + attack.length !== 10) {
       // Do not misclassify all players as midfield when the profile data is incomplete.
       return `<div class="lineup-box"><h4>${esc(teamName(teamObj))}</h4><p class="muted">التشكيلة رسمية، لكن بيانات المراكز غير مكتملة من المصدر؛ لن نخمن توزيع اللاعبين.</p><div class="bench-list">${players.map(p=>`<span>${esc(p.number ?? '—')} · ${esc(p.name)}</span>`).join('')}</div></div>`;
     }

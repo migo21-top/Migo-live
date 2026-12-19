@@ -103,24 +103,39 @@ function matchShape(m, catalogue = []) {
     score: { current: score }, rawStatus: m.status || null, venue: m.venue || null
   };
 }
-function playerLink(p, positions = {}) {
-  const id = p?.id || p?.player_id || null;
-  const position = positions[id] || p?.position || null;
-  const isGoalkeeper = /goal.?keeper|keeper|حارس/i.test(String(position || ''));
-  return { id, name: p?.name || p?.full_name || 'لاعب', image_url: p?.image_url || null, number: p?.shirt_number ?? p?.number ?? null, position_id: p?.position_id ?? null, position, role: isGoalkeeper ? 'goalkeeper' : null };
+function normalizePlayerName(value) {
+  return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }
-function lineupSide(side, team, positions = {}) {
+function providerRole(position) {
+  const value = String(position || '').toLowerCase();
+  if (/goal.?keeper|\bkeeper\b|\bgk\b|حارس/.test(value)) return 'goalkeeper';
+  if (/defen|\bback\b|\bcb\b|\bcb\b|\bwb\b|\brb\b|\blb\b|مدافع/.test(value)) return 'defender';
+  if (/mid|\bwing\b|\bcm\b|\bdm\b|\bam\b|وسط/.test(value)) return 'midfielder';
+  if (/forward|striker|attack|\bst\b|\bcf\b|مهاجم/.test(value)) return 'forward';
+  return null;
+}
+function playerLink(p, positions = {}, overrides = {}) {
+  const id = p?.id || p?.player_id || null;
+  const name = p?.name || p?.full_name || 'لاعب';
+  const byId = id ? overrides.byId?.[String(id)] : null;
+  const byName = overrides.byName?.[normalizePlayerName(name)];
+  const manual = byId || byName || null;
+  const position = positions[id] || p?.position || null;
+  const role = manual?.role || providerRole(position);
+  return { id, name, image_url: p?.image_url || null, number: p?.shirt_number ?? p?.number ?? null, position_id: p?.position_id ?? null, position, role };
+}
+function lineupSide(side, team, positions = {}, overrides = {}) {
   if (!side) return null;
   const starters = Array.isArray(side.starters) ? side.starters : [];
   const groups = new Map();
   for (const p of starters) {
     const key = Number.isFinite(Number(p.pitch_y)) ? Number(p.pitch_y).toFixed(3) : '0';
     if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push({ ...playerLink(p, positions), pitch_x: p.pitch_x, pitch_y: p.pitch_y, is_captain: !!p.is_captain });
+    groups.get(key).push({ ...playerLink(p, positions, overrides), pitch_x: p.pitch_x, pitch_y: p.pitch_y, is_captain: !!p.is_captain });
   }
   // PitchAPI coordinates can differ slightly between players on the same line.
   // Cluster nearby y-coordinates so the UI renders tactical rows instead of one row per player.
-  const ordered = starters.map(p => ({ ...playerLink(p, positions), pitch_x: Number(p.pitch_x), pitch_y: Number(p.pitch_y), is_captain: !!p.is_captain }))
+  const ordered = starters.map(p => ({ ...playerLink(p, positions, overrides), pitch_x: Number(p.pitch_x), pitch_y: Number(p.pitch_y), is_captain: !!p.is_captain }))
     .sort((a, b) => (Number.isFinite(a.pitch_y) ? a.pitch_y : 50) - (Number.isFinite(b.pitch_y) ? b.pitch_y : 50));
   const clustered = [];
   for (const player of ordered) {
@@ -133,8 +148,23 @@ function lineupSide(side, team, positions = {}) {
     id: team?.id || null, name: team?.name || 'الفريق', logo: team?.image_url || null,
     formation: side.formation || '', confirmed: !!side.confirmed, lineupType: side.lineup_type || null,
     coach: side.coach?.name || null, initialLineup,
-    substitutes: (side.subs || []).map(p => ({ ...playerLink(p, positions), position: p.position_id == null ? (positions[p.id || p.player_id] || null) : `رمز المركز ${p.position_id}` }))
+    substitutes: (side.subs || []).map(p => ({ ...playerLink(p, positions, overrides), position: p.position_id == null ? (positions[p.id || p.player_id] || null) : `رمز المركز ${p.position_id}` }))
   };
+}
+async function loadPositionOverrides(request, env) {
+  try {
+    const assetUrl = new URL('/player-position-overrides.json', request.url);
+    const response = await env.ASSETS.fetch(new Request(assetUrl));
+    if (!response.ok) return { byId: {}, byName: {} };
+    const data = await response.json();
+    const byId = {}, byName = {};
+    for (const item of (Array.isArray(data.manualOverrides) ? data.manualOverrides : [])) {
+      if (!['goalkeeper','defender','midfielder','forward'].includes(item.role)) continue;
+      if (item.id != null) byId[String(item.id)] = item;
+      if (item.name) byName[normalizePlayerName(item.name)] = item;
+    }
+    return { byId, byName };
+  } catch { return { byId: {}, byName: {} }; }
 }
 function normalizeStats(data) {
   const periods = Array.isArray(data?.periods) ? data.periods : [];
@@ -455,11 +485,12 @@ export default {
           catch { return [id, '']; }
         }));
         const positions = Object.fromEntries(profileRows);
+        const overrides = await loadPositionOverrides(request, env);
         const officialSide = (side, team) => {
           if (side?.confirmed !== true) return null;
           const starters = Array.isArray(side.starters) ? side.starters : [];
           if (starters.length !== 11) return null;
-          return lineupSide(side, team, positions);
+          return lineupSide(side, team, positions, overrides);
         };
         const homeTeam = officialSide(data.home, data.home_team);
         const awayTeam = officialSide(data.away, data.away_team);

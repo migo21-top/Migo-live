@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "description": "PLAYR player position overrides. Manual verified entries take precedence over incomplete provider position metadata.",
+  "roleValues": [
+    "goalkeeper",
+    "defender",
+    "midfielder",
+    "forward"
+  ],
+  "manualOverrides": [
+    {
+      "name": "Jonas Urbig",
+      "role": "goalkeeper"
+    },
+    {
+      "name": "Alphonso Davies",
+      "role": "defender"
+    },
+    {
+      "name": "Luis Díaz",
+      "role": "forward"
+    },
+    {
+      "name": "Nathaniel Brown",
+      "role": "midfielder"
+    },
+    {
+      "name": "Kim Min-Jae",
+      "role": "defender"
+    },
+    {
+      "name": "Lennart Karl",
+      "role": "midfielder"
+    },
+    {
+      "name": "Serge Gnabry",
+      "role": "forward"
+    },
+    {
+      "name": "Dayot Upamecano",
+      "role": "defender"
+    },
+    {
+      "name": "Tom Bischof",
+      "role": "midfielder"
+    },
+    {
+      "name": "Josip Stanišić",
+      "role": "defender"
+    },
+    {
+      "name": "Michael Olise",
+      "role": "forward"
+    }
+  ],
+  "matching": "Exact normalized player name for manual overrides; use stable provider player ID when an id is added to an override.",
+  "note": "This is a seed registry, not a complete database of all players in 77 competitions. Add verified player entries over time; do not infer positions from formation-slot IDs."
+}
