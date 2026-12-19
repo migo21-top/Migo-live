@@ -232,22 +232,24 @@ function normalizeStats(data) {
   })) };
 }
 
-const FBREF_API_BASE = 'https://api.api.sh/fbref/v1';
-function normalizeFbrefName(value) {
+const TRANSFERMARKT_API_BASE = 'https://transfermarkt-api.fly.dev';
+function normalizeTransfermarktName(value) {
   return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
 }
-async function fbrefUpstream(path, key, ctx, ttl = 86400) {
-  const url = `${FBREF_API_BASE}${path}`;
-  const cacheKey = new Request(`${url}${url.includes('?') ? '&' : '?'}__playr_fbref_v1=1`);
+async function transfermarktUpstream(path, ctx, ttl = 86400) {
+  const url = `${TRANSFERMARKT_API_BASE}${path}`;
+  const cacheKey = new Request(`${url}${url.includes('?') ? '&' : '?'}__playr_tm_v1=1`);
   if (ttl && typeof caches !== 'undefined' && caches.default) {
     const cached = await caches.default.match(cacheKey);
     if (cached) return cached.json();
   }
-  const response = await fetch(url, { headers: { 'x-api-key': key, Accept: 'application/json' }, signal: AbortSignal.timeout(15000) });
+  const response = await fetch(url, { headers: { Accept: 'application/json', 'User-Agent': 'PLAYR/1.0 (player statistics)' }, signal: AbortSignal.timeout(18000) });
+  const raw = await response.text();
   let body;
-  try { body = await response.json(); } catch { throw Object.assign(new Error('استجابة FBref غير صالحة.'), { status: 502 }); }
-  if (!response.ok || body?.success === false || body?.error) {
-    throw Object.assign(new Error(body?.error || `FBref API HTTP ${response.status}`), { status: response.status || 502 });
+  try { body = JSON.parse(raw); } catch { throw Object.assign(new Error('استجابة Transfermarkt API غير صالحة.'), { status: 502 }); }
+  if (!response.ok || body?.error || body?.detail) {
+    const message = typeof body?.detail === 'string' ? body.detail : typeof body?.error === 'string' ? body.error : `Transfermarkt API HTTP ${response.status}`;
+    throw Object.assign(new Error(message), { status: response.status || 502 });
   }
   if (ttl && typeof caches !== 'undefined' && caches.default) {
     const put = caches.default.put(cacheKey, new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json', 'cache-control': `public, max-age=${ttl}` } }));
@@ -255,34 +257,40 @@ async function fbrefUpstream(path, key, ctx, ttl = 86400) {
   }
   return body;
 }
-function fbrefCareerTotals(profile) {
-  const root = profile?.data ?? profile?.result ?? profile;
-  const tablesRaw = root?.tables;
-  const tables = Array.isArray(tablesRaw) ? tablesRaw : tablesRaw && typeof tablesRaw === 'object' ? Object.values(tablesRaw) : [];
-  const standard = tables.filter(t => /standard|standard stats/i.test(`${t?.id || ''} ${t?.title || ''}`));
-  const candidates = standard.length ? standard : tables;
-  const findMetric = (table, aliases) => {
-    const columns = Array.isArray(table?.columns) ? table.columns : [];
-    const keys = columns.map(c => ({ key: c?.key, label: c?.label })).filter(c => c.key);
-    const match = keys.find(c => aliases.some(a => a.test(`${c.key} ${c.label || ''}`)));
-    if (!match) return null;
-    const footers = Array.isArray(table?.footer) ? table.footer : table?.footer && typeof table.footer === 'object' ? Object.values(table.footer) : [];
-    const careerRows = footers.filter(row => Object.entries(row || {}).some(([key, value]) => /career|overall total/i.test(`${key} ${value || ''}`)));
-    const rows = careerRows.length ? careerRows : (footers.length === 1 ? footers : []);
-    for (const row of rows) {
-      const raw = row?.[match.key];
-      const n = typeof raw === 'number' ? raw : (typeof raw === 'string' ? Number(raw.replace(/,/g, '')) : NaN);
-      if (Number.isFinite(n) && n >= 0) return n;
+function transfermarktSearchItems(body) {
+  const root = body?.data ?? body?.result ?? body;
+  if (Array.isArray(root)) return root;
+  for (const key of ['players', 'results', 'items', 'data']) if (Array.isArray(root?.[key])) return root[key];
+  return [];
+}
+function transfermarktCareerTotals(body) {
+  const root = body?.data ?? body?.result ?? body;
+  const rows = [];
+  const seenObjects = new Set();
+  const visit = value => {
+    if (!value || typeof value !== 'object' || seenObjects.has(value)) return;
+    seenObjects.add(value);
+    if (Array.isArray(value)) { value.forEach(visit); return; }
+    const pick = (...keys) => { for (const key of keys) if (value[key] !== undefined && value[key] !== null) return value[key]; return null; };
+    const appearances = pick('appearances', 'apps', 'matches', 'matches_played');
+    const goals = pick('goals', 'goal');
+    const assists = pick('assists', 'assistant');
+    const number = v => {
+      if (typeof v === 'number' && Number.isFinite(v)) return v;
+      if (typeof v === 'string' && /^\s*\d[\d,.]*\s*$/.test(v)) return Number(v.replace(/[,.]/g, ''));
+      return null;
+    };
+    const a = number(appearances), g = number(goals), ast = number(assists);
+    if (a !== null && g !== null && ast !== null) {
+      const identity = [pick('season', 'season_id'), pick('competition', 'competition_name', 'league'), pick('competition_id'), pick('club', 'club_name'), pick('club_id'), a, g, ast].map(x => typeof x === 'object' ? JSON.stringify(x) : String(x ?? '')).join('|');
+      rows.push({ identity, appearances: a, goals: g, assists: ast });
     }
-    return null;
+    Object.values(value).forEach(visit);
   };
-  for (const table of candidates) {
-    const appearances = findMetric(table, [/_mp$|\bmp\b|matches played|appearances/i]);
-    const goals = findMetric(table, [/_gls$|\bgls\b|goals/i]);
-    const assists = findMetric(table, [/_ast$|\bast\b|assists/i]);
-    if (appearances !== null && goals !== null && assists !== null) return { appearances, goals, assists, table: table.id || table.title || 'standard' };
-  }
-  return null;
+  visit(root);
+  const unique = [...new Map(rows.map(row => [row.identity, row])).values()];
+  if (!unique.length) return null;
+  return unique.reduce((total, row) => ({ appearances: total.appearances + row.appearances, goals: total.goals + row.goals, assists: total.assists + row.assists }), { appearances: 0, goals: 0, assists: 0 });
 }
 
 function errorResponse(error, status = 502) {
@@ -494,7 +502,7 @@ export default {
     if (request.method !== 'GET') return json({ error: 'Method not allowed' }, 405);
     if (url.pathname === '/api/health') {
       const configured = !!env.PITCHAPI_KEY;
-      return json({ ok: configured, configured, playerProviderConfigured: !!env.API_FOOTBALL_KEY, playerCareerProviderConfigured: !!env.APISH_KEY, providers: { matches: 'PitchAPI + API-Football cups', players: 'API-Football profiles + FBref career totals' }, provider: 'PitchAPI + API-Football', plan: 'Configured provider plan', quota: '15,000 requests/day; 600/min; live snapshot 60/min', capabilities: {
+      return json({ ok: configured, configured, playerProviderConfigured: !!env.API_FOOTBALL_KEY, playerCareerProviderConfigured: true, providers: { matches: 'PitchAPI + API-Football cups', players: 'API-Football profiles + Transfermarkt career totals' }, provider: 'PitchAPI + API-Football', plan: 'Configured provider plan', quota: '15,000 requests/day; 600/min; live snapshot 60/min', capabilities: {
         fixtures: true, liveSnapshot: true, events: true, lineups: true, matchTeamStatistics: true,
         perMatchPlayerStatistics: true, playerProfilesById: true, playerNameSearch: true,
         seasonCareerStatistics: true, transfers: true, trophies: true, aiAssistant: false
@@ -503,23 +511,19 @@ export default {
     const key = env.PITCHAPI_KEY;
     const footballKey = env.API_FOOTBALL_KEY;
     if (url.pathname === '/api/player-career') {
-      const apiKey = env.APISH_KEY;
-      if (!apiKey) return json({ error: 'مفتاح API.SH غير مضبوط. أضف Secret باسم APISH_KEY في Cloudflare.' }, 503);
       const name = (url.searchParams.get('name') || '').trim();
       if (name.length < 2) return json({ error: 'اسم اللاعب غير صالح.' }, 400);
       try {
-        const searchBody = await fbrefUpstream(`/search?q=${encodeURIComponent(name)}`, apiKey, ctx, 21600);
-        const searchRoot = searchBody?.data ?? searchBody;
-        const sections = Array.isArray(searchRoot?.sections) ? searchRoot.sections : [];
-        const items = sections.flatMap(section => Array.isArray(section?.items) ? section.items : []);
-        const wanted = normalizeFbrefName(name);
-        const exact = items.filter(item => normalizeFbrefName(item?.name) === wanted && (item?.id || item?.url));
-        const unique = [...new Map(exact.map(item => [String(item.id || item.url), item])).values()];
-        if (unique.length !== 1) return json({ data: { available: false, provider: 'FBref via API.SH', reason: unique.length ? 'ambiguous_player_match' : 'player_not_found' } });
-        const playerId = unique[0].id || unique[0].url;
-        const profile = await fbrefUpstream(`/player?id=${encodeURIComponent(playerId)}`, apiKey, ctx, 86400);
-        const totals = fbrefCareerTotals(profile);
-        return json({ data: { available: !!totals, provider: 'FBref via API.SH', player: unique[0].name, totals, reason: totals ? null : 'career_totals_not_published' } });
+        const searchBody = await transfermarktUpstream(`/players/search/${encodeURIComponent(name)}?page_number=1`, ctx, 21600);
+        const items = transfermarktSearchItems(searchBody);
+        const wanted = normalizeTransfermarktName(name);
+        const exact = items.filter(item => normalizeTransfermarktName(item?.name || item?.player_name || item?.full_name) === wanted && (item?.id || item?.player_id));
+        const unique = [...new Map(exact.map(item => [String(item.id || item.player_id), item])).values()];
+        if (unique.length !== 1) return json({ data: { available: false, provider: 'Transfermarkt', reason: unique.length ? 'ambiguous_player_match' : 'player_not_found' } });
+        const playerId = unique[0].id || unique[0].player_id;
+        const stats = await transfermarktUpstream(`/players/${encodeURIComponent(playerId)}/stats`, ctx, 86400);
+        const totals = transfermarktCareerTotals(stats);
+        return json({ data: { available: !!totals, provider: 'Transfermarkt', player: unique[0].name || unique[0].player_name, totals, reason: totals ? null : 'career_totals_not_available' } });
       } catch (error) { return errorResponse(error, error.status || 502); }
     }
     if (url.pathname === '/api/league-logo') {
