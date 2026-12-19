@@ -544,7 +544,7 @@ export default {
             if (ranked.length === 1) id = String(ranked[0].player.id);
           }
           if (!/^\d+$/.test(id)) return json({ error: `لم أجد تطابقًا موثوقًا في API-Football للاعب: ${requestedName || 'اللاعب'}. لن أعرض بيانات لاعب آخر بالخطأ.` }, 404);
-          const diagnostics = { profileFound: false, seasonsFound: [], loadedSeasons: [], emptySeasons: [], optionalErrors: [] };
+          const diagnostics = { profileFound: false, seasonsFound: [], loadedSeasons: [], emptySeasons: [], failedSeasons: [], optionalErrors: [] };
           const currentSeason = Number(url.searchParams.get('season') || new Date().getUTCFullYear());
           let profileRow = null;
           let profilePlayer = {};
@@ -609,7 +609,7 @@ export default {
             }));
             for (let j = 0; j < batch.length; j++) {
               const season = seasonsToLoad[i + j], result = batch[j];
-              if (result.status === 'rejected') { diagnostics.optionalErrors.push(`season ${season}: ${result.reason?.message || 'request failed'}`); continue; }
+              if (result.status === 'rejected') { diagnostics.failedSeasons.push(season); diagnostics.optionalErrors.push(`season ${season}: ${result.reason?.message || 'request failed'}`); continue; }
               const { row, statistics } = result.value;
               if (row && statistics.length) { seasonRows.push({ season, player: row.player || {}, statistics }); diagnostics.loadedSeasons.push(season); }
               else diagnostics.emptySeasons.push(season);
@@ -653,7 +653,7 @@ export default {
           const shaped = footballPlayerShape({ player: mergedPlayer, statistics: seasonRows[0]?.statistics || [] });
           return json({ data: { ...shaped, provider: 'API-Football', season: currentSeason,
             availableSeasons: seasonsToLoad, seasonStatistics: seasonRows, careerSeasons: seasons,
-            seasonStatsMissing: diagnostics.emptySeasons,
+            seasonStatsMissing: [...diagnostics.emptySeasons, ...diagnostics.failedSeasons],
             statistics: seasonRows.find(x => x.season === currentSeason)?.statistics || seasonRows[0]?.statistics || [],
             transfers, trophies, teams, sidelined,
             profileAvailable: !!profileRow, statisticsAvailable: seasonRows.some(x => x.statistics.length > 0),
