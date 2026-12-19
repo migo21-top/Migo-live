@@ -14,7 +14,19 @@
   const awayOf = m => m?.awayTeam || m?.away_team || {};
   const teamName = t => typeof t === 'string' ? t : (t?.name || t?.shortName || t?.displayName || 'غير معروف');
   const leagueName = m => m?.league?.name || m?.competition?.name || m?.leagueName || '';
-  const leagueStage = m => { const l = m?.league || m?.competition || {}; const value = l.group || l.division || l.tier || l.level || l.category || l.type || l.sub_name || l.shortName || l.short_name || m?.league_group || m?.league_tier || m?.division || ''; return typeof value === 'object' ? (value.name || value.label || '') : String(value || ''); };
+  const leagueStage = m => {
+    const l = m?.league || m?.competition || {};
+    const value = l.division_name || l.division || l.tier_name || l.tier || l.level_name || l.level || l.stage || l.sub_name || m?.league_division || m?.league_tier || m?.division || '';
+    if (value) return typeof value === 'object' ? (value.name || value.label || '') : String(value);
+    const raw = String(l.originalName || l.name || '').toLowerCase();
+    const country = String(m?.country?.code || l.country_code || '').toUpperCase();
+    if (/segunda|laliga\s*2|la liga 2|segunda division|segunda división|laliga hypermotion/.test(raw)) return 'الدرجة الثانية';
+    if (/bundesliga\s*2|2\.?\s*bundesliga|zweite bundesliga/.test(raw)) return 'الدرجة الثانية';
+    if (/serie b/.test(raw) || /ligue 2/.test(raw) || /championship/.test(raw) && ['GB','GBR','ENG','UK'].includes(country)) return 'الدرجة الثانية';
+    if (/laliga|la liga|primera division|primera división/.test(raw) && ['ES','ESP'].includes(country)) return 'الدرجة الأولى';
+    if (/bundesliga/.test(raw) && ['DE','DEU','GER'].includes(country)) return 'الدرجة الأولى';
+    return '';
+  };
   const leagueLabel = m => [leagueName(m), leagueStage(m)].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join(' · ');
   const leagueId = m => String(m?.league?.id ?? m?.competition?.id ?? m?.league?.name ?? m?.leagueName ?? '');
   const leagueLogo = m => m?.league?.image_url || m?.competition?.image_url || '';
@@ -28,7 +40,7 @@
     // Explicit pre-match states must be checked before live states: "not started"
     // contains the word "started" but is not a live match.
     if (/not\s*started|notstarted|(^|\s)ns($|\s)|scheduled|pre.?match|لم تبدأ|لم تبدأ بعد|لم تبدأ المباراة|مجدولة|لم تنطلق|postponed|مؤجلة/.test(s)) return 'upcoming';
-    if (/live|in.?play|in.?progress|first.?half|second.?half|half.?time|extra.?time|penalt|مباشرة|جارية|(^|\s)(1h|2h|ht)($|\s)/.test(s)) return 'live';
+    if (/live|in.?play|in.?progress|first.?half|second.?half|half.?time|extra.?time|penalt|مباشرة|جارية|(^|\s)(1h|2h|ht|started|playing|ongoing)($|\s)/.test(s)) return 'live';
     return 'upcoming';
   }
   const kickoff = m => { const n = Date.parse(m?.date || m?.startDate || ''); return Number.isFinite(n) ? n : 0; };
@@ -176,7 +188,8 @@
     const card = p => {
       const person = p.player && typeof p.player === 'object' ? p.player : p;
       const number = p.number ?? p.shirt_number ?? person.number ?? person.shirt_number ?? '—';
-      const photoUrl = p.image_url || p.photo_url || p.photo || p.image || person.image_url || person.photo_url || person.photo || person.image || '';
+      const photoValue = p.image_url || p.photo_url || p.photo || p.image || p.avatar || person.image_url || person.photo_url || person.photo || person.image || person.avatar || person.photoUrl || person.imageUrl || '';
+      const photoUrl = typeof photoValue === 'string' ? photoValue : (photoValue?.url || photoValue?.src || photoValue?.original || '');
       const avatar = photoUrl
         ? `<img class="bayern-player-photo" src="${esc(photoUrl)}" alt="" loading="eager" decoding="async" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'bayern-shirt-number',textContent:${JSON.stringify(String(number))}}))">`
         : `<span class="bayern-shirt-number">${esc(number)}</span>`;

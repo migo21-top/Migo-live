@@ -55,8 +55,18 @@ function countryLabel(code, fallback = '') {
   return names[c] || fallback || c;
 }
 function competitionLabel(name, countryCode = '') {
-  const n = String(name || '').trim().toLowerCase().replace(/[’']/g, '').replace(/\s+/g, ' ');
+  const raw = String(name || '').trim();
+  const n = raw.toLowerCase().replace(/[’']/g, '').replace(/\s+/g, ' ');
   const c = String(countryCode || '').toUpperCase();
+  // Keep divisions distinct before applying generic country league labels.
+  if (/\b(segunda|laliga\s*2|la liga 2|segunda division|segunda división|laliga hypermotion|segunda federacion|primera federacion)\b/.test(n)) return 'الدوري الإسباني · الدرجة الثانية';
+  if (/\b(bundesliga\s*2|2\.?\s*bundesliga|zweite bundesliga|2 bundesliga)\b/.test(n)) return 'الدوري الألماني · الدرجة الثانية';
+  if (/\b(serie b)\b/.test(n)) return 'الدوري الإيطالي · الدرجة الثانية';
+  if (/\b(ligue 2)\b/.test(n)) return 'الدوري الفرنسي · الدرجة الثانية';
+  if (/\b(championship)\b/.test(n) && ['GB','GBR','ENG','UK'].includes(c)) return 'الدوري الإنجليزي · الدرجة الثانية';
+  if (/\b(primera division|primera división|laliga ea sports|la liga)\b/.test(n) && ['ES','ESP'].includes(c)) return 'الدوري الإسباني · الدرجة الأولى';
+  if (/\b(league one)\b/.test(n) && ['GB','GBR','ENG','UK'].includes(c)) return 'الدوري الإنجليزي · الدرجة الثالثة';
+  if (/\b(league two)\b/.test(n) && ['GB','GBR','ENG','UK'].includes(c)) return 'الدوري الإنجليزي · الدرجة الرابعة';
   if (/caf.*champions league|champions league.*africa|africa.*champions league/.test(n)) return 'دوري أبطال أفريقيا';
   if (/champions league/.test(n) && !/africa|caf/.test(n)) return 'دوري أبطال أوروبا';
   if (/europa league/.test(n)) return 'الدوري الأوروبي';
@@ -65,12 +75,12 @@ function competitionLabel(name, countryCode = '') {
   if (/premier league/.test(n) && ['EG','EGY'].includes(c)) return 'الدوري المصري الممتاز';
   if (/premier league/.test(n) && ['GB','GBR','ENG','UK'].includes(c)) return 'الدوري الإنجليزي الممتاز';
   if (/saudi pro league/.test(n)) return 'الدوري السعودي للمحترفين';
-  if (/laliga|la liga/.test(n)) return 'الدوري الإسباني';
-  if (/bundesliga/.test(n) && ['DE','DEU','GER'].includes(c)) return 'الدوري الألماني';
-  if (/serie a/.test(n) && ['IT','ITA'].includes(c)) return 'الدوري الإيطالي';
-  if (/ligue 1/.test(n)) return 'الدوري الفرنسي';
-  if (/cup|copa|pokal|coupe/.test(n)) return String(name || '').replace(/\bCup\b/i, 'كأس');
-  return String(name || 'بطولة غير محددة');
+  if (/laliga|la liga/.test(n)) return 'الدوري الإسباني · الدرجة الأولى';
+  if (/bundesliga/.test(n) && ['DE','DEU','GER'].includes(c)) return 'الدوري الألماني · الدرجة الأولى';
+  if (/serie a/.test(n) && ['IT','ITA'].includes(c)) return 'الدوري الإيطالي · الدرجة الأولى';
+  if (/ligue 1/.test(n)) return 'الدوري الفرنسي · الدرجة الأولى';
+  if (/cup|copa|pokal|coupe/.test(n)) return raw.replace(/\bCup\b/i, 'كأس');
+  return raw || 'بطولة غير محددة';
 }
 function competitionGroup(name, countryCode = '') {
   const n = String(name || '').toLowerCase();
@@ -85,25 +95,34 @@ function leagueRef(league, catalogue = []) {
   const catalog = catalogue.find(x => x.id === league.id) || {};
   const name = catalog.name || league.name || 'بطولة غير محددة';
   const countryCode = String(catalog.country_code || league.country_code || '').toUpperCase();
+  const division = catalog.division_name || catalog.division || catalog.tier_name || catalog.tier || catalog.level_name || catalog.level || catalog.stage || catalog.sub_name || '';
+  const divisionText = typeof division === 'object' ? (division.name || division.label || '') : String(division || '');
+  const baseName = competitionLabel(name, countryCode);
+  const displayName = divisionText && !baseName.toLowerCase().includes(divisionText.toLowerCase()) ? `${baseName} · ${divisionText}` : baseName;
   return {
     id: league.id || catalog.id || null,
-    name: competitionLabel(name, countryCode),
+    name: displayName,
     originalName: name,
-    group: competitionGroup(name, countryCode),
+    group: divisionText || competitionGroup(name, countryCode),
     image_url: league.image_url || catalog.image_url || null,
     country: countryLabel(countryCode, catalog.country_name || league.country_name || ''),
     country_code: countryCode
   };
 }
-function statusInfo(raw) {
+function statusInfo(raw, kickoffIso = '') {
   const s = String(raw || '').toLowerCase().replace(/[\s-]+/g, '_');
-  // Trust the provider's explicit fixture state. Kickoff time alone is not
-  // proof that a match has started (delays, postponements and stale schedules).
   if (/postpon/.test(s)) return { category: 'upcoming', description: 'مؤجلة' };
   if (/cancel|abandon/.test(s)) return { category: 'finished', description: 'ملغاة' };
   if (/finished|full.?time|after.?penalt|awarded|ended|(^|_)ft($|_)/.test(s)) return { category: 'finished', description: 'انتهت' };
   if (/live|in.?play|in.?progress|first.?half|second.?half|half.?time|extra.?time|penalt|(^|_)(1h|2h|ht)($|_)/.test(s)) return { category: 'live', description: 'مباشرة' };
-  if (/not.?started|scheduled|upcoming|(^|_)ns($|_)/.test(s)) return { category: 'upcoming', description: 'لم تبدأ' };
+  if (/not.?started|scheduled|upcoming|pre.?match|(^|_)ns($|_)/.test(s)) {
+    const kickoff = Date.parse(kickoffIso || '');
+    const age = Date.now() - kickoff;
+    // If the provider still returns a pre-match label after the scheduled start,
+    // classify it as in progress for a limited match window (unless postponed).
+    if (Number.isFinite(kickoff) && age >= 10 * 60 * 1000 && age <= 4 * 60 * 60 * 1000) return { category: 'live', description: 'مباشرة' };
+    return { category: 'upcoming', description: 'لم تبدأ' };
+  }
   return { category: 'upcoming', description: 'لم تبدأ' };
 }
 function scorePair(source) {
@@ -130,8 +149,12 @@ function scorePair(source) {
 }
 function matchShape(m, catalogue = []) {
   const home = teamRef(m.home_team), away = teamRef(m.away_team), league = leagueRef(m.league, catalogue);
-  const rawStatus = typeof m.status === 'string' ? m.status : (m.status?.short || m.status?.code || m.status?.name || m.status?.description || '');
-  const st = statusInfo(rawStatus);
+  const statusParts = [typeof m.status === 'string' ? m.status : '', m.status?.short, m.status?.code, m.status?.name, m.status?.description, m.status?.category, m.state?.short, m.state?.code, m.state?.name, m.state?.description, m.state?.category, m.status_code, m.status_name, m.state_code].filter(Boolean);
+  const rawStatus = statusParts.join(' ');
+  const stateHint = [m.state?.category, m.state?.code, m.state?.short, m.state?.name, m.state?.description, m.state_code].filter(Boolean).join(' ');
+  const stateResult = statusInfo(stateHint, m.time_utc);
+  const rawResult = statusInfo(rawStatus, m.time_utc);
+  const st = stateResult.category === 'live' || stateResult.category === 'finished' ? stateResult : rawResult;
   const pair = scorePair(m);
   // Providers sometimes pre-fill upcoming fixtures with 0-0. Do not present
   // that placeholder as a real result before kickoff.
@@ -175,28 +198,45 @@ function extractPlayerPosition(profile) {
   }
   return '';
 }
-function playerLink(p, positions = {}, overrides = {}) {
-  const id = p?.id || p?.player_id || null;
-  const name = p?.name || p?.full_name || 'لاعب';
+function playerImageUrl(...sources) {
+  const queue = [...sources].filter(Boolean), seen = new Set();
+  while (queue.length) {
+    const value = queue.shift();
+    if (!value || typeof value !== 'object' || seen.has(value)) continue;
+    seen.add(value);
+    for (const key of ['image_url','photo_url','photoUrl','imageUrl','avatar_url','avatar','photo','image','url','src']) {
+      const candidate = value[key];
+      if (typeof candidate === 'string' && /^https?:\/\//i.test(candidate)) return candidate;
+      if (candidate && typeof candidate === 'object') queue.push(candidate);
+    }
+    for (const key of ['player','profile','data','images','media','picture']) if (value[key] && typeof value[key] === 'object') queue.push(value[key]);
+  }
+  return null;
+}
+function playerLink(p, positions = {}, overrides = {}, profiles = {}) {
+  const person = p?.player && typeof p.player === 'object' ? p.player : p;
+  const id = p?.id || p?.player_id || person?.id || person?.player_id || null;
+  const name = p?.name || p?.full_name || person?.name || person?.full_name || 'لاعب';
   const byId = id ? overrides.byId?.[String(id)] : null;
   const byName = overrides.byName?.[normalizePlayerName(name)];
   const manual = byId || byName || null;
-  const position = positions[id] || p?.position || p?.position_name || null;
+  const profile = profiles[id] || {};
+  const position = positions[id] || profile.position || p?.position || p?.position_name || null;
   const role = manual?.role || providerRole(position);
-  return { id, name, image_url: p?.image_url || null, number: p?.shirt_number ?? p?.number ?? null, position_id: p?.position_id ?? null, position, role };
+  return { id, name, image_url: playerImageUrl(p, person, profile), number: p?.shirt_number ?? p?.number ?? person?.shirt_number ?? person?.number ?? null, position_id: p?.position_id ?? person?.position_id ?? null, position, role };
 }
-function lineupSide(side, team, positions = {}, overrides = {}) {
+function lineupSide(side, team, positions = {}, overrides = {}, profiles = {}) {
   if (!side) return null;
   const starters = Array.isArray(side.starters) ? side.starters : [];
   const groups = new Map();
   for (const p of starters) {
     const key = Number.isFinite(Number(p.pitch_y)) ? Number(p.pitch_y).toFixed(3) : '0';
     if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push({ ...playerLink(p, positions, overrides), pitch_x: p.pitch_x, pitch_y: p.pitch_y, is_captain: !!p.is_captain });
+    groups.get(key).push({ ...playerLink(p, positions, overrides, profiles), pitch_x: p.pitch_x, pitch_y: p.pitch_y, is_captain: !!p.is_captain });
   }
   // PitchAPI coordinates can differ slightly between players on the same line.
   // Cluster nearby y-coordinates so the UI renders tactical rows instead of one row per player.
-  const ordered = starters.map(p => ({ ...playerLink(p, positions, overrides), pitch_x: Number(p.pitch_x), pitch_y: Number(p.pitch_y), is_captain: !!p.is_captain }))
+  const ordered = starters.map(p => ({ ...playerLink(p, positions, overrides, profiles), pitch_x: Number(p.pitch_x), pitch_y: Number(p.pitch_y), is_captain: !!p.is_captain }))
     .sort((a, b) => (Number.isFinite(a.pitch_y) ? a.pitch_y : 50) - (Number.isFinite(b.pitch_y) ? b.pitch_y : 50));
   const clustered = [];
   for (const player of ordered) {
@@ -209,7 +249,7 @@ function lineupSide(side, team, positions = {}, overrides = {}) {
     id: team?.id || null, name: team?.name || 'الفريق', logo: team?.image_url || null,
     formation: side.formation || '', confirmed: !!side.confirmed, lineupType: side.lineup_type || null,
     coach: side.coach?.name || null, initialLineup,
-    substitutes: (side.subs || []).map(p => ({ ...playerLink(p, positions, overrides), position: p.position_id == null ? (positions[p.id || p.player_id] || null) : `رمز المركز ${p.position_id}` }))
+    substitutes: (side.subs || []).map(p => ({ ...playerLink(p, positions, overrides, profiles), position: p.position_id == null ? (positions[p.id || p.player_id] || null) : `رمز المركز ${p.position_id}` }))
   };
 }
 // Built-in verified seed entries are intentional: the lineup must remain
@@ -624,20 +664,24 @@ export default {
         const [body] = await Promise.all([upstream(`/matches/${id}/lineups`, key, ctx, 120)]);
         const data = unwrap(body) || {};
         const allPlayers = [...(data.home?.starters || []), ...(data.away?.starters || []), ...(data.home?.subs || []), ...(data.away?.subs || [])];
-        const playerIds = [...new Set(allPlayers.map(p => p?.id || p?.player_id).filter(Boolean))];
+        const playerIds = [...new Set(allPlayers.map(p => p?.id || p?.player_id || p?.player?.id || p?.player?.player_id).filter(Boolean))];
         // Resolve each player's canonical position from PitchAPI's player record.
         // Cache each profile for a day; position_id on starters is only a grid slot.
         const profileRows = await Promise.all(playerIds.map(async id => {
-          try { const profile = unwrap(await upstream(`/players/${id}`, key, ctx, 86400)) || {}; return [id, extractPlayerPosition(profile)]; }
-          catch { return [id, '']; }
+          try {
+            const raw = unwrap(await upstream(`/players/${id}`, key, ctx, 86400)) || {};
+            const profile = raw.player || raw.profile || raw;
+            return [id, { position: extractPlayerPosition(raw), image_url: playerImageUrl(raw, profile) }];
+          } catch { return [id, { position: '', image_url: null }]; }
         }));
-        const positions = Object.fromEntries(profileRows);
+        const profiles = Object.fromEntries(profileRows);
+        const positions = Object.fromEntries(profileRows.map(([id, profile]) => [id, profile.position]));
         const overrides = await loadPositionOverrides(request, env);
         // Return the provider's actual sheet whether predicted or confirmed.
         // The UI labels the state explicitly and never invents missing players.
         const availableSide = (side, team) => {
           const starters = Array.isArray(side?.starters) ? side.starters : [];
-          return starters.length ? lineupSide(side, team, positions, overrides) : null;
+          return starters.length ? lineupSide(side, team, positions, overrides, profiles) : null;
         };
         const homeTeam = availableSide(data.home, data.home_team);
         const awayTeam = availableSide(data.away, data.away_team);
