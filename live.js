@@ -316,13 +316,24 @@
         panel.innerHTML = '<p class="muted">جارٍ تحميل بيانات اللاعب...</p>';
         $('modal-body').querySelectorAll('.lineup-player-profile').forEach(x => x.classList.toggle('selected', x === playerButton));
         try {
-          const raw = await api(`/api/player-profile?id=${encodeURIComponent(playerButton.dataset.playerId)}&name=${encodeURIComponent(playerButton.dataset.playerName || '')}`);
+          // Lineup player IDs belong to PitchAPI. Read the canonical PitchAPI
+          // profile directly; do not require an API-Football name match.
+          const raw = await api(`/api/players/${encodeURIComponent(playerButton.dataset.playerId)}`);
           const p = unwrap(raw) || {};
-          const facts = [['العمر', p.age ? `${p.age} سنة` : '—'], ['الجنسية', p.nationality], ['المركز', p.position], ['الطول', p.height], ['الوزن', p.weight], ['تاريخ الميلاد', p.birthDate]];
-          const photo = p.photo ? `<img src="${esc(p.photo)}" alt="" class="lineup-profile-photo" onerror="this.hidden=true">` : '';
-          panel.innerHTML = `<div class="lineup-profile-head">${photo}<div><b>${esc(p.name || playerButton.dataset.playerName)}</b><small>${p.profileAvailable ? 'بيانات اللاعب من API-Football' : 'بيانات أساسية محدودة'}</small></div><button type="button" class="lineup-profile-close" aria-label="إغلاق">✕</button></div><div class="lineup-profile-facts">${facts.filter(x => x[1]).map(([k,v]) => `<div><small>${esc(k)}</small><b>${esc(v)}</b></div>`).join('') || '<p class="muted">لا توجد بيانات إضافية متاحة لهذا اللاعب.</p>'}</div>`;
+          const player = p.player || p.data?.player || p.data || p;
+          const facts = [
+            ['العمر', player.age ? `${player.age} سنة` : null],
+            ['الجنسية', player.nationality || player.country],
+            ['المركز', player.position || player.position_name],
+            ['الطول', player.height], ['الوزن', player.weight],
+            ['تاريخ الميلاد', player.birth_date || player.date_of_birth || player.birth?.date],
+            ['رقم القميص', player.number || player.shirt_number]
+          ];
+          const photoUrl = player.image_url || player.photo || player.image || '';
+          const photo = photoUrl ? `<img src="${esc(photoUrl)}" alt="" class="lineup-profile-photo" onerror="this.hidden=true">` : '';
+          panel.innerHTML = `<div class="lineup-profile-head">${photo}<div><b>${esc(player.name || player.full_name || playerButton.dataset.playerName)}</b><small>البيانات الأساسية من PitchAPI</small></div><button type="button" class="lineup-profile-close" aria-label="إغلاق">✕</button></div><div class="lineup-profile-facts">${facts.filter(x => x[1] !== null && x[1] !== undefined && x[1] !== '').map(([k,v]) => `<div><small>${esc(k)}</small><b>${esc(v)}</b></div>`).join('') || '<p class="muted">لا توجد بيانات إضافية متاحة لهذا اللاعب في المصدر.</p>'}</div>`;
           panel.querySelector('.lineup-profile-close')?.addEventListener('click', () => { panel.hidden = true; });
-        } catch (err) { panel.innerHTML = `<p class="muted">تعذر تحميل بيانات اللاعب: ${esc(err.message)}</p><button type="button" class="lineup-profile-close">إغلاق</button>`; panel.querySelector('button')?.addEventListener('click', () => { panel.hidden = true; }); }
+        } catch (err) { panel.innerHTML = `<p class="muted">تعذر تحميل بيانات اللاعب من PitchAPI: ${esc(err.message)}</p><button type="button" class="lineup-profile-close">إغلاق</button>`; panel.querySelector('button')?.addEventListener('click', () => { panel.hidden = true; }); }
       });
       const tabs = $('modal-body').querySelector('.match-screen-tabs');
       if (tabs) tabs.scrollLeft = 0;
