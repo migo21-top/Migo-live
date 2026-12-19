@@ -2,7 +2,7 @@
   const $ = id => document.getElementById(id), list = $('live-matches');
   if (!list) return;
   const date = $('live-date'), team = $('filter-team'), league = $('filter-league'), country = $('filter-country'), sort = $('sort-matches'), status = $('api-status'), error = $('live-error'), more = $('load-more-btn'), modal = $('match-modal');
-  let matches = [], competitionCatalog = [], activeTab = 'all', shown = 18, auto = false, timer = null, requestSeq = 0;
+  let matches = [], activeTab = 'all', shown = 18, auto = false, timer = null, requestSeq = 0;
   const teamLogoCache = new Map();
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const rows = x => Array.isArray(x) ? x : Array.isArray(x?.data) ? x.data : Array.isArray(x?.results) ? x.results : [];
@@ -54,24 +54,27 @@
     placeholders.forEach(node => { const logo = teamLogoCache.get(node.dataset.teamId); if (logo) { const img = document.createElement('img'); img.src = logo; img.alt = ''; img.loading = 'lazy'; img.onerror = () => img.replaceWith(Object.assign(document.createElement('span'), { className: 'team-logo-fallback', textContent: '⚽' })); node.replaceWith(img); } });
   }
   function fillSelect(el, first, items, valueFn, labelFn, current) { el.innerHTML = `<option value="">${first}</option>` + items.map(x => `<option value="${esc(valueFn(x))}">${esc(labelFn(x))}</option>`).join(''); if (items.some(x => String(valueFn(x)) === current)) el.value = current; }
-  // Populate the competition selector from the full provider catalogue, not
-  // only competitions that happen to have a fixture on the selected date.
+  // The index is date-specific: show only competitions that have at least
+  // one fixture on the currently selected Cairo calendar day.
   function loadOptionsForDay(dayMatches) {
     const oldL = String(league.value || ''), oldC = String(country.value || '');
-    const fromMatches = dayMatches.map(m => {
+    const isIsraeli = m => {
+      const code = String(countryCode(m) || '').trim().toUpperCase();
+      const name = String(countryName(m) || '').toLowerCase();
+      return ['IL', 'ISR'].includes(code) || /israel|israeli|ישראל/.test(name);
+    };
+    const leagues = [...new Map(dayMatches.filter(m => !isIsraeli(m)).map(m => {
       const id = leagueId(m);
-      return id ? { id, name: leagueName(m) || 'بطولة غير محددة', group: m.league?.group || '', countryCode: countryCode(m), countryName: countryName(m) } : null;
-    }).filter(Boolean);
-    const catalogue = competitionCatalog.length ? competitionCatalog : fromMatches;
-    const leagues = [...new Map([...catalogue, ...fromMatches].map(x => [String(x.id), x])).values()]
-      .sort((a,b) => String(a.name || a.label || '').localeCompare(String(b.name || b.label || ''), 'ar'));
+      return id ? [String(id), { id, name: leagueName(m) || 'بطولة غير محددة', group: m.league?.group || '', countryCode: countryCode(m), countryName: countryName(m) }] : null;
+    }).filter(Boolean)).values()]
+      .sort((a,b) => String(a.name || '').localeCompare(String(b.name || ''), 'ar'));
     const countries = [...new Map(leagues.map(x => {
-      const code = String(x.countryCode || x.country_code || x.countryName || x.country_name || '');
-      const name = String(x.countryName || x.country_name || code);
+      const code = String(x.countryCode || x.countryName || '');
+      const name = String(x.countryName || code);
       return code ? [code, { code, name }] : null;
     }).filter(Boolean)).values()].sort((a,b) => a.name.localeCompare(b.name, 'ar'));
-    fillSelect(league, `كل البطولات (${leagues.length})`, leagues, x => x.id, x => `${x.group ? x.group + ' · ' : ''}${x.name || x.label}`, oldL);
-    fillSelect(country, `كل الدول (${countries.length})`, countries, x => x.code, x => x.name, oldC);
+    fillSelect(league, `بطولات هذا اليوم (${leagues.length})`, leagues, x => x.id, x => `${x.group ? x.group + ' · ' : ''}${x.name}`, oldL);
+    fillSelect(country, `دول هذا اليوم (${countries.length})`, countries, x => x.code, x => x.name, oldC);
     if (oldL && !leagues.some(x => String(x.id) === oldL)) league.value = '';
     if (oldC && !countries.some(x => String(x.code) === oldC)) country.value = '';
   }
@@ -81,15 +84,8 @@
       const health = await api('/api/health');
       if (!health.configured) throw Error('مفتاح PitchAPI غير مضبوط في Cloudflare باسم PITCHAPI_KEY.');
       const d = date.value || today();
-      const [p, catalogueRaw] = await Promise.all([
-        api(`/api/matches?date=${encodeURIComponent(d)}&timezone=Africa%2FCairo`),
-        api('/api/leagues').catch(() => null)
-      ]);
+      const p = await api(`/api/matches?date=${encodeURIComponent(d)}&timezone=Africa%2FCairo`);
       const all = rows(p); if (seq !== requestSeq) return; matches = all;
-      competitionCatalog = rows(catalogueRaw).map(x => ({
-        id: x.id, name: x.name || x.originalName || 'بطولة غير محددة', group: x.group || '',
-        countryCode: x.countryCode || '', countryName: x.countryName || ''
-      })).filter(x => x.id);
       loadOptionsForDay(matches);
       shown = 18; render();
       status.textContent = `PitchAPI · ${matches.length} مباراة · ${p.meta?.catalogueCompetitions || 'كل البطولات المتاحة'} بطولة · توقيت القاهرة`;

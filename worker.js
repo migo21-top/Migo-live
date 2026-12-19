@@ -283,7 +283,17 @@ async function footballUpstream(path, key, ctx, ttl = 0) {
 function footballPlayerShape(row) {
   const p = row?.player || row || {};
   const stats = Array.isArray(row?.statistics) ? row.statistics : [];
-  return { id: p.id, name: p.name || [p.firstname, p.lastname].filter(Boolean).join(' '), firstname: p.firstname || '', lastname: p.lastname || '', age: p.age ?? null, nationality: p.nationality || null, height: p.height || null, weight: p.weight || null, injured: p.injured ?? null, photo: p.photo || (p.id ? `https://media.api-sports.io/football/players/${p.id}.png` : null), statistics: stats };
+  const birth = p.birth || {};
+  const current = stats.find(x => x && (x.games || x.goals || x.shots || x.passes)) || stats[0] || {};
+  return {
+    id: p.id, name: p.name || [p.firstname, p.lastname].filter(Boolean).join(' '),
+    firstname: p.firstname || '', lastname: p.lastname || '', age: p.age ?? null,
+    nationality: p.nationality || null, height: p.height || null, weight: p.weight || null,
+    injured: p.injured ?? null, birthDate: birth.date || null, birthPlace: birth.place || null,
+    birthCountry: birth.country || null, position: current.games?.position || p.position || null,
+    photo: p.photo || (p.id ? `https://media.api-sports.io/football/players/${p.id}.png` : null),
+    statistics: stats
+  };
 }
 
 function normalizeTeamName(value) {
@@ -312,16 +322,16 @@ async function getCatalogue(key, ctx) {
   const body = await upstream('/leagues', key, ctx, 86400);
   return arr(unwrap(body));
 }
+function isIsraeliCompetition(item) {
+  const code = String(item?.country_code || item?.country?.code || item?.countryCode || '').trim().toUpperCase();
+  const country = String(item?.country_name || item?.country?.name || item?.country || item?.countryName || '').toLowerCase();
+  return ['IL', 'ISR'].includes(code) || /israel|israeli|ישראל/.test(country);
+}
 function supportedLeagues(catalogue) {
-  // PitchAPI's /leagues catalogue is authoritative: include every competition
-  // it returns (currently 77), not a hand-picked subset of countries or tiers.
-  return catalogue.filter(x => {
-    if (!x || !x.id) return false;
-    const code = String(x.country_code || x.country?.code || '').toUpperCase();
-    const country = String(x.country_name || x.country?.name || x.country || '').toLowerCase();
-    // Explicitly exclude Israeli domestic competitions from the catalogue.
-    return code !== 'IL' && code !== 'ISR' && !/israel|israeli/.test(country);
-  }).map(x => {
+  // PitchAPI's /leagues catalogue is authoritative; Israeli competitions are
+  // excluded here and again at the date-specific UI boundary.
+  return catalogue.filter(x => x && x.id && !isIsraeliCompetition(x)).map(x => {
+
     const code = String(x.country_code || x.country?.code || '').toUpperCase();
     const originalName = String(x.name || 'Competition');
     const label = competitionLabel(originalName, code);
@@ -451,6 +461,17 @@ export default {
                 const player = footballPlayerShape(row);
                 if (player.id) found.set(String(player.id), player);
               }
+              // Profiles search can omit players that are indexed in the
+              // statistics endpoint. Fall back to the documented /players search.
+              if (found.size < 25) {
+                try {
+                  const statsBody = await footballUpstream(`/players?search=${encodeURIComponent(term)}`, footballKey, ctx, 21600);
+                  for (const row of (Array.isArray(statsBody?.response) ? statsBody.response : [])) {
+                    const player = footballPlayerShape(row);
+                    if (player.id && !found.has(String(player.id))) found.set(String(player.id), player);
+                  }
+                } catch (_) {}
+              }
               if (found.size >= 25) break;
             } catch (e) { errors.push(e.message); }
           }
@@ -493,7 +514,7 @@ export default {
           const trophiesBody = await footballUpstream(`/trophies?player=${encodeURIComponent(id)}`, footballKey, ctx, 86400).catch(() => ({ response: [] }));
           const teamsBody = await footballUpstream(`/players/teams?player=${encodeURIComponent(id)}`, footballKey, ctx, 86400).catch(() => ({ response: [] }));
           const sidelinedBody = await footballUpstream(`/sidelined?player=${encodeURIComponent(id)}`, footballKey, ctx, 86400).catch(() => ({ response: [] }));
-          const shaped = footballPlayerShape({ player: mergedPlayer, statistics: [] });
+          const shaped = footballPlayerShape({ player: mergedPlayer, statistics: seasonRows[0]?.statistics || [] });
           return json({ data: { ...shaped, provider: 'API-Football', season: currentSeason,
             availableSeasons: seasonsToLoad, seasonStatistics: seasonRows,
             statistics: seasonRows.find(x => x.season === currentSeason)?.statistics || seasonRows[0]?.statistics || [],
@@ -569,7 +590,7 @@ export default {
         const catalogue = await getCatalogue(key, ctx);
         const selected = supportedLeagues(catalogue);
         const cupLeagues = await getDomesticCupLeagues(footballKey, Number(selectedDate.slice(0,4)), ctx);
-        const allCompetitions = [...selected, ...cupLeagues];
+        const allCompetitions = [...selected, ...cupLeagues].filter(x => !isIsraeliCompetition(x));
         if (wantedLeague && !allCompetitions.some(x => x.id === wantedLeague)) return json({ error: 'البطولة المحددة غير موجودة في فهارس مزودي البيانات.' }, 400);
         // Cairo's local day can cross two UTC dates; fetch both, then filter back to Cairo's calendar day.
         const utcDates = [shiftDate(selectedDate, -1), selectedDate];
@@ -580,7 +601,7 @@ export default {
         deduped.sort((a, b) => Date.parse(a.time_utc || 0) - Date.parse(b.time_utc || 0));
         const normalized = deduped.map(m => matchShape(m, catalogue));
         const cupMatches = await getDomesticCupMatches(selectedDate, footballKey, ctx);
-        const combined = [...normalized, ...cupMatches].filter(m => !wantedLeague || String(m.league?.id) === wantedLeague)
+        const combined = [...normalized, ...cupMatches].filter(m => !isIsraeliCompetition({ country_code: m.country?.code, country_name: m.country?.name, name: m.league?.name }) && (!wantedLeague || String(m.league?.id) === wantedLeague))
           .sort((a,b) => Date.parse(a.date || 0) - Date.parse(b.date || 0));
         return json({ data: combined, pagination: { total: combined.length }, meta: {
           provider: 'PitchAPI + API-Football', date: selectedDate, timezone: TZ, utcDatesQueried: utcDates,
