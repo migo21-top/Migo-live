@@ -109,11 +109,36 @@ function statusInfo(raw, kickoffUtc) {
   if (/not.?started|scheduled|upcoming|(^|_)ns($|_)/.test(s)) return { category: 'upcoming', description: 'لم تبدأ' };
   return { category: 'upcoming', description: 'لم تبدأ' };
 }
+function scorePair(source) {
+  if (!source || typeof source !== 'object') return null;
+  const candidates = [source, source.score, source.scores, source.result, source.current_score, source.state?.score,
+    source.score?.current, source.live?.score, source.match?.score].filter(Boolean);
+  for (const item of candidates) {
+    if (Array.isArray(item)) {
+      const home = item.find(x => /home|local/i.test(String(x?.side || x?.participant || x?.team || x?.name || '')));
+      const away = item.find(x => /away|visitor|guest/i.test(String(x?.side || x?.participant || x?.team || x?.name || '')));
+      const hv = home?.score?.goals ?? home?.score?.current ?? home?.score ?? home?.goals ?? home?.value;
+      const av = away?.score?.goals ?? away?.score?.current ?? away?.score ?? away?.goals ?? away?.value;
+      if (hv != null && av != null && Number.isFinite(Number(hv)) && Number.isFinite(Number(av))) return [Number(hv), Number(av)];
+      continue;
+    }
+    if (typeof item !== 'object') continue;
+    const h = item.score_home ?? item.home_score ?? item.home ?? item.home_team ?? item.localteam ?? item.local_score;
+    const a = item.score_away ?? item.away_score ?? item.away ?? item.away_team ?? item.visitorteam ?? item.away_score;
+    const hv = typeof h === 'object' ? (h.current ?? h.goals ?? h.score ?? h.value) : h;
+    const av = typeof a === 'object' ? (a.current ?? a.goals ?? a.score ?? a.value) : a;
+    if (hv != null && av != null && Number.isFinite(Number(hv)) && Number.isFinite(Number(av))) return [Number(hv), Number(av)];
+  }
+  return null;
+}
 function matchShape(m, catalogue = []) {
   const home = teamRef(m.home_team), away = teamRef(m.away_team), league = leagueRef(m.league, catalogue);
   const rawStatus = typeof m.status === 'string' ? m.status : (m.status?.short || m.status?.code || m.status?.name || m.status?.description || '');
   const st = statusInfo(rawStatus, m.time_utc);
-  const score = m.score_home == null || m.score_away == null ? '—' : `${m.score_home} - ${m.score_away}`;
+  const pair = scorePair(m);
+  // Providers sometimes pre-fill upcoming fixtures with 0-0. Do not present
+  // that placeholder as a real result before kickoff.
+  const score = st.category === 'upcoming' ? '—' : pair ? `${pair[0]} - ${pair[1]}` : '—';
   return {
     id: m.id, matchId: m.id, date: m.time_utc || null, startDate: m.time_utc || null,
     status: { short: rawStatus, description: st.description },

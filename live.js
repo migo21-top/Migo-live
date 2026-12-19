@@ -33,24 +33,50 @@
   }
   const kickoff = m => { const n = Date.parse(m?.date || m?.startDate || ''); return Number.isFinite(n) ? n : 0; };
   const score = m => {
+    if (category(m) === 'upcoming') return '—';
     const direct = m?.score_home != null && m?.score_away != null ? `${m.score_home} - ${m.score_away}` : null;
     const nested = m?.state?.score?.current ?? m?.score?.current;
     return direct || (nested && nested !== '—' ? nested : '—');
   };
   function liveScoreValue(raw) {
-    const x = unwrap(raw) || {};
-    const home = x.score_home ?? x.home_score ?? x.score?.home ?? x.score?.home_team ?? x.home?.score;
-    const away = x.score_away ?? x.away_score ?? x.score?.away ?? x.score?.away_team ?? x.away?.score;
-    if (home != null && away != null) return `${home} - ${away}`;
-    const current = x.score?.current ?? x.state?.score?.current ?? x.current_score;
+    const root = unwrap(raw) || {};
+    const queue = [root];
+    const seen = new Set();
+    while (queue.length) {
+      const x = queue.shift();
+      if (!x || typeof x !== 'object' || seen.has(x)) continue;
+      seen.add(x);
+      const candidates = [x.score, x.scores, x.result, x.current_score, x.state?.score];
+      for (const c of candidates) if (c && typeof c === 'object') queue.push(c);
+      if (Array.isArray(x)) {
+        const findSide = side => x.find(v => new RegExp(side, 'i').test(String(v?.side || v?.participant || v?.team || v?.name || '')));
+        const h = findSide('home|local'), a = findSide('away|visitor|guest');
+        const hv = h?.score?.goals ?? h?.score?.current ?? h?.score ?? h?.goals ?? h?.value;
+        const av = a?.score?.goals ?? a?.score?.current ?? a?.score ?? a?.goals ?? a?.value;
+        if (hv != null && av != null && Number.isFinite(Number(hv)) && Number.isFinite(Number(av))) return `${Number(hv)} - ${Number(av)}`;
+        x.forEach(v => { if (v && typeof v === 'object') queue.push(v); });
+        continue;
+      }
+      const h = x.score_home ?? x.home_score ?? x.home ?? x.home_team ?? x.localteam ?? x.local_score;
+      const a = x.score_away ?? x.away_score ?? x.away ?? x.away_team ?? x.visitorteam;
+      const hv = typeof h === 'object' && h !== null ? (h.current ?? h.goals ?? h.score ?? h.value) : h;
+      const av = typeof a === 'object' && a !== null ? (a.current ?? a.goals ?? a.score ?? a.value) : a;
+      if (hv != null && av != null && Number.isFinite(Number(hv)) && Number.isFinite(Number(av))) return `${Number(hv)} - ${Number(av)}`;
+      Object.values(x).forEach(v => { if (v && typeof v === 'object') queue.push(v); });
+    }
+    const current = root?.score?.current ?? root?.state?.score?.current ?? root?.current_score;
     return current != null && current !== '' ? String(current) : '';
   }
   async function hydrateLiveScores(root = list) {
     const cards = [...root.querySelectorAll('.live-match[data-id][data-live="1"]')];
     await Promise.all(cards.map(async card => {
       try {
-        const raw = await api(`/api/matches/${encodeURIComponent(card.dataset.id)}/live`);
-        const value = liveScoreValue(raw);
+        let raw = await api(`/api/matches/${encodeURIComponent(card.dataset.id)}/live`);
+        let value = liveScoreValue(raw);
+        if (!value) {
+          raw = await api(`/api/matches/${encodeURIComponent(card.dataset.id)}`).catch(() => null);
+          value = liveScoreValue(raw);
+        }
         if (value && card.isConnected) {
           const node = card.querySelector('[data-live-score]');
           if (node) node.textContent = value;
