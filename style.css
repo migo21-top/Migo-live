@@ -513,3 +513,24 @@ main{min-height:calc(100vh - 150px)}
 .unified-search .eyebrow,.live-hero .eyebrow{display:none!important}
 .coverage-note{display:none!important}
 @media(max-width:620px){.top{min-height:58px;padding:10px 0!important}.live-hero{padding:14px 0 8px!important}.unified-search{margin:14px 0 18px!important}}
+
+/* Match events grouped by half, with clear Arabic event cards. */
+.match-event-half{margin:0 0 22px;padding:14px;border:1px solid rgba(255,255,255,.08);border-radius:16px;background:rgba(20,29,46,.55)}
+.match-event-half>h4{display:flex;align-items:center;justify-content:space-between;margin:0 0 12px;padding-bottom:10px;border-bottom:1px solid rgba(255,255,255,.09);font-size:15px;color:#eaf0fb}
+.match-event-half>h4 span{display:inline-grid;place-items:center;min-width:25px;height:25px;padding:0 7px;border-radius:20px;background:rgba(53,210,184,.14);color:#42d5bd;font-size:12px}
+.match-event-card{display:grid;grid-template-columns:48px minmax(0,1fr);gap:11px;align-items:center;padding:11px 4px;border-bottom:1px solid rgba(255,255,255,.055)}
+.match-event-card:last-child{border-bottom:0}
+.match-event-card time{display:grid;place-items:center;min-height:32px;border-radius:9px;background:#202b40;color:#b9c5d9;font-size:12px;font-weight:800;direction:ltr}
+.match-event-copy{display:grid;gap:4px;min-width:0}
+.match-event-copy b{font-size:14px;line-height:1.5;color:#f1f4fb;overflow-wrap:anywhere}
+.match-event-copy small{font-size:12px;line-height:1.5;color:#929db1;overflow-wrap:anywhere}
+.events-empty{margin:0;padding:12px 2px;font-size:13px}
+
+/* Comfortable pitch zoom controls on touch screens. */
+.pitch-zoom-tools{display:flex;justify-content:center;align-items:center;gap:8px;margin:8px 0 12px}
+.pitch-zoom-tools button{min-width:42px;min-height:36px;padding:4px 12px;border:1px solid rgba(255,255,255,.12);border-radius:10px;background:#182338;color:#eaf0fb;font-weight:800;font-size:15px;cursor:pointer;touch-action:manipulation}
+.pitch-zoom-tools button[data-pitch-zoom="reset"]{min-width:64px;font-size:12px;color:#42d5bd}
+.pitch-zoom-viewport{width:100%;overflow:auto hidden;overscroll-behavior-inline:contain;border-radius:12px;-webkit-overflow-scrolling:touch}
+.pitch-zoom-content{width:100%;zoom:1;transform-origin:top center}
+.pitch-zoom-content .bayern-pitch{width:100%}
+@media(max-width:700px){.match-event-half{padding:11px;margin-bottom:15px}.match-event-card{grid-template-columns:44px minmax(0,1fr);gap:9px;padding:10px 2px}.match-event-copy b{font-size:13px}.pitch-zoom-tools button{min-height:40px;min-width:46px}.pitch-zoom-viewport{margin-inline:-2px;width:calc(100% + 4px)}}

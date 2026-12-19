@@ -166,7 +166,7 @@
       field = `<div class="bayern-pitch" aria-label="التشكيلة الرسمية على أرض الملعب"><div class="bayern-pitch-mark bayern-center-circle"></div><div class="bayern-halfway-line"></div><div class="bayern-penalty-area bayern-penalty-top"></div><div class="bayern-penalty-area bayern-penalty-bottom"></div>${positioned}</div>`;
     }
     const bench = (teamObj.substitutes || []).map(p => `<span>${esc(p.number ?? '—')} · ${esc(p.name)}</span>`).join('') || '<small>غير متاح</small>';
-    return `<div class="lineup-box bayern-lineup"><div class="pitch-heading"><b>${esc(teamName(teamObj))}</b><span>${esc(teamObj.formation || 'التشكيل الأساسي')} · ${teamObj.confirmed === true ? 'التشكيلة الرسمية المؤكدة' : 'تشكيلة متوقعة غير مؤكدة'}</span></div>${field}<div class="bench-list"><b>البدلاء</b>${bench}</div><div class="lineup-player-details" data-player-details hidden aria-live="polite"></div></div>`;
+    return `<div class="lineup-box bayern-lineup"><div class="pitch-heading"><b>${esc(teamName(teamObj))}</b><span>${esc(teamObj.formation || 'التشكيل الأساسي')} · ${teamObj.confirmed === true ? 'التشكيلة الرسمية المؤكدة' : 'تشكيلة متوقعة غير مؤكدة'}</span></div><div class="pitch-zoom-tools" aria-label="تكبير وتصغير الملعب"><button type="button" data-pitch-zoom="out" aria-label="تصغير الملعب">−</button><button type="button" data-pitch-zoom="reset">100%</button><button type="button" data-pitch-zoom="in" aria-label="تكبير الملعب">+</button></div><div class="pitch-zoom-viewport"><div class="pitch-zoom-content">${field}</div></div><div class="bench-list"><b>البدلاء</b>${bench}</div><div class="lineup-player-details" data-player-details hidden aria-live="polite"></div></div>`;
   }
 
   function detailFacts(item, fallback) {
@@ -174,7 +174,32 @@
     return `<div class="match-facts">${facts.filter(x => x[1] !== undefined && x[1] !== null && x[1] !== '').map(([k, v]) => `<div><small>${k}</small><b>${esc(v)}</b></div>`).join('') || '<p class="muted">تفاصيل إضافية غير متاحة لهذه المباراة.</p>'}</div>`;
   }
   function eventRows(raw, item) {
-    return rows(raw).map(x => { const minute = x.minute ?? x.time?.elapsed ?? x.elapsed; const added = x.minute_added ?? x.time?.extra ?? x.added; const tid = x.team_id ?? x.team?.id; return { type: x.event_type || x.type || 'حدث', player: x.player?.name || x.player_name || '', minute: minute == null ? '' : `${minute}${added ? `+${added}` : ''}'`, team: tid === homeOf(item).id ? teamName(homeOf(item)) : tid === awayOf(item).id ? teamName(awayOf(item)) : (x.team?.name || ''), extra: x.detail || x.comments || x.sub_in_player?.name || x.player_in?.name || x.assist?.name || (x.player_out?.name ? `خروج: ${x.player_out.name}` : '') }; });
+    const labels = { goal:'هدف', own_goal:'هدف عكسي', penalty:'ركلة جزاء', missed_penalty:'إهدار ركلة جزاء', yellow_card:'بطاقة صفراء', red_card:'بطاقة حمراء', yellow_red_card:'بطاقة صفراء ثانية', substitution:'تبديل', var:'تقنية الفيديو VAR', foul:'خطأ', offside:'تسلل', corner:'ركنية', shot:'تسديدة', save:'تصدي', header:'ضربة رأس' };
+    return rows(raw).map(x => {
+      const minute = x.minute ?? x.time?.elapsed ?? x.elapsed;
+      const added = x.minute_added ?? x.time?.extra ?? x.added;
+      const tid = x.team_id ?? x.team?.id;
+      const rawType = String(x.event_type || x.type || 'حدث').toLowerCase().replace(/[ -]/g, '_');
+      const rawExtra = x.detail || x.comments || '';
+      const extraLabels = { header:'ضربة رأس', penalty:'ركلة جزاء', own_goal:'هدف عكسي', normal_goal:'هدف من اللعب', yellow_card:'إنذار', red_card:'طرد' };
+      return {
+        type: labels[rawType] || x.event_type || x.type || 'حدث',
+        player: x.player?.name || x.player_name || x.player?.display_name || '',
+        minute: minute == null ? '' : `${minute}${added ? `+${added}` : ''}'`,
+        minuteValue: Number.parseInt(minute, 10),
+        team: tid === homeOf(item).id ? teamName(homeOf(item)) : tid === awayOf(item).id ? teamName(awayOf(item)) : (x.team?.name || ''),
+        extra: extraLabels[String(rawExtra).toLowerCase().replace(/[ -]/g, '_')] || rawExtra || x.sub_in_player?.name || x.player_in?.name || x.assist?.name || (x.player_out?.name ? `خروج: ${x.player_out.name}` : '')
+      };
+    });
+  }
+  function eventsHtmlForHalves(events) {
+    if (!events.length) return '<p class="muted events-empty">لا توجد أحداث مسجلة حتى الآن.</p>';
+    const first = events.filter(x => Number.isFinite(x.minuteValue) && x.minuteValue <= 45);
+    const second = events.filter(x => Number.isFinite(x.minuteValue) && x.minuteValue > 45);
+    const other = events.filter(x => !Number.isFinite(x.minuteValue));
+    const card = x => `<article class="match-event-card"><time>${esc(x.minute || '—')}</time><div class="match-event-copy"><b>${esc(x.type)}${x.player ? ` · ${esc(x.player)}` : ''}</b><small>${esc([x.team, x.extra].filter(Boolean).join(' · '))}</small></div></article>`;
+    const section = (title, list, cls) => `<section class="match-event-half ${cls}"><h4>${title}<span>${list.length}</span></h4>${list.length ? list.map(card).join('') : '<p class="muted events-empty">لا توجد أحداث في هذا الشوط.</p>'}</section>`;
+    return section('الشوط الأول', first, 'first-half') + section('الشوط الثاني', second, 'second-half') + (other.length ? section('أحداث أخرى', other, 'other-events') : '');
   }
   function statsHtml(raw) {
     const periods = raw?.data?.periods || raw?.periods || [];
@@ -203,7 +228,7 @@
       const item = unwrap(detailRaw) || m, lineups = unwrap(lineupsRaw) || {}, liveData = unwrap(liveRaw) || null;
       const eventSource = liveData?.events?.length ? { data: liveData.events } : eventsRaw;
       const ev = eventRows(eventSource, item);
-      const eventsHtml = ev.length ? ev.map(x => `<div class="live-event"><b>${esc(x.type)} · ${esc(x.player)}</b><small>${esc(x.minute)} ${esc(x.team)}${x.extra ? ` · ${esc(x.extra)}` : ''}</small></div>`).join('') : '<p class="muted">لا توجد أحداث مسجلة أو لم تُنشر بعد.</p>';
+      const eventsHtml = eventsHtmlForHalves(ev);
       const homeLine = lineups.homeTeam, awayLine = lineups.awayTeam;
       const lineupsHtml = `<div class="lineup-team-switch"><button class="active" data-lineup-team="home" type="button">${esc(teamName(homeOf(item)))}</button><button data-lineup-team="away" type="button">${esc(teamName(awayOf(item)))}</button></div><div class="lineup-team-panel active" data-lineup-panel="home">${homeLine ? pitch(homeLine, 'home', id) : `<div class="lineup-box"><p class="muted">لم يتم الإعلان عن التشكيلة بعد.</p></div>`}</div><div class="lineup-team-panel" data-lineup-panel="away">${awayLine ? pitch(awayLine, 'away', id) : `<div class="lineup-box"><p class="muted">لم يتم الإعلان عن التشكيلة بعد.</p></div>`}</div>`;
       const matchScore = liveData?.score_home != null && liveData?.score_away != null ? `${liveData.score_home} - ${liveData.score_away}` : (item.state?.score?.current || score(m));
@@ -213,6 +238,17 @@
       $('modal-body').innerHTML = `<div class="modal-hero match-screen-hero"><div class="modal-team">${image(homeOf(item).logo || h.logo, teamName(homeOf(item)), '', h.id)}<span>${esc(teamName(homeOf(item)))}</span></div><div><div class="modal-score">${esc(matchScore)}</div><div class="muted">${esc(stateText(item))}${esc(liveClock)}${esc(liveFreshness)}<br>${esc(time(m))}</div></div><div class="modal-team">${image(awayOf(item).logo || a.logo, teamName(awayOf(item)), '', a.id)}<span>${esc(teamName(awayOf(item)))}</span></div></div><nav class="match-screen-tabs" role="tablist"><button class="match-screen-tab active" data-match-tab="details" type="button">التفاصيل</button><button class="match-screen-tab" data-match-tab="lineups" type="button">التشكيل المتوقع</button><button class="match-screen-tab" data-match-tab="events" type="button">الأحداث</button><button class="match-screen-tab" data-match-tab="stats" type="button">إحصائيات الفريقين</button></nav><section class="match-screen-panel active" data-match-panel="details"><h3>تفاصيل المباراة</h3>${detailFacts(item, m)}</section><section class="match-screen-panel" data-match-panel="lineups"><h3>التشكيلات</h3>${lineupsHtml}</section><section class="match-screen-panel" data-match-panel="events"><h3>أحداث المباراة</h3>${eventsHtml}</section><section class="match-screen-panel" data-match-panel="stats"><h3>إحصائيات الفريقين</h3>${statsHtml(shownStats)}</section>`;
       $('modal-body').querySelectorAll('[data-match-tab]').forEach(button => button.addEventListener('click', () => { const key = button.dataset.matchTab; $('modal-body').querySelectorAll('[data-match-tab]').forEach(x => x.classList.toggle('active', x === button)); $('modal-body').querySelectorAll('[data-match-panel]').forEach(x => x.classList.toggle('active', x.dataset.matchPanel === key)); }));
       $('modal-body').querySelectorAll('[data-lineup-team]').forEach(button => button.addEventListener('click', () => { const key = button.dataset.lineupTeam; $('modal-body').querySelectorAll('[data-lineup-team]').forEach(x => x.classList.toggle('active', x === button)); $('modal-body').querySelectorAll('[data-lineup-panel]').forEach(x => x.classList.toggle('active', x.dataset.lineupPanel === key)); }));
+      $('modal-body').querySelectorAll('[data-pitch-zoom]').forEach(button => button.addEventListener('click', () => {
+        const box = button.closest('.bayern-lineup');
+        const content = box?.querySelector('.pitch-zoom-content');
+        if (!content) return;
+        const current = Number(content.dataset.zoom || 1);
+        const next = button.dataset.pitchZoom === 'in' ? Math.min(1.35, current + .1) : button.dataset.pitchZoom === 'out' ? Math.max(.8, current - .1) : 1;
+        content.dataset.zoom = String(Number(next.toFixed(2)));
+        content.style.zoom = `${Math.round(next * 100)}%`;
+        const reset = box.querySelector('[data-pitch-zoom="reset"]');
+        if (reset) reset.textContent = `${Math.round(next * 100)}%`;
+      }));
       $('modal-body').addEventListener('click', async event => {
         const playerButton = event.target.closest('.lineup-player-profile');
         if (!playerButton) return;
