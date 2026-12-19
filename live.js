@@ -32,7 +32,32 @@
     return 'upcoming';
   }
   const kickoff = m => { const n = Date.parse(m?.date || m?.startDate || ''); return Number.isFinite(n) ? n : 0; };
-  const score = m => m?.state?.score?.current ?? m?.score?.current ?? '—';
+  const score = m => {
+    const direct = m?.score_home != null && m?.score_away != null ? `${m.score_home} - ${m.score_away}` : null;
+    const nested = m?.state?.score?.current ?? m?.score?.current;
+    return direct || (nested && nested !== '—' ? nested : '—');
+  };
+  function liveScoreValue(raw) {
+    const x = unwrap(raw) || {};
+    const home = x.score_home ?? x.home_score ?? x.score?.home ?? x.score?.home_team ?? x.home?.score;
+    const away = x.score_away ?? x.away_score ?? x.score?.away ?? x.score?.away_team ?? x.away?.score;
+    if (home != null && away != null) return `${home} - ${away}`;
+    const current = x.score?.current ?? x.state?.score?.current ?? x.current_score;
+    return current != null && current !== '' ? String(current) : '';
+  }
+  async function hydrateLiveScores(root = list) {
+    const cards = [...root.querySelectorAll('.live-match[data-id][data-live="1"]')];
+    await Promise.all(cards.map(async card => {
+      try {
+        const raw = await api(`/api/matches/${encodeURIComponent(card.dataset.id)}/live`);
+        const value = liveScoreValue(raw);
+        if (value && card.isConnected) {
+          const node = card.querySelector('[data-live-score]');
+          if (node) node.textContent = value;
+        }
+      } catch { /* Keep the score from the match list when live details are unavailable. */ }
+    }));
+  }
   const time = m => kickoff(m) ? new Intl.DateTimeFormat('ar-EG', { timeZone: 'Africa/Cairo', hour: '2-digit', minute: '2-digit' }).format(new Date(kickoff(m))) : 'موعد غير محدد';
   const image = (src, alt, cls = '', teamId = '') => src ? `<img class="${cls}" src="${esc(src)}" alt="${esc(alt)}" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'team-logo-fallback',textContent:'⚽'}))">` : `<span class="team-logo-fallback" ${teamId ? `data-team-id="${esc(teamId)}"` : ''}>⚽</span>`;
   function updateCounts(a) { const c = { live: 0, upcoming: 0, finished: 0 }; a.forEach(m => c[category(m)]++); $('count-live').textContent = c.live; $('count-upcoming').textContent = c.upcoming; $('count-finished').textContent = c.finished; $('count-all').textContent = a.length; }
@@ -48,9 +73,10 @@
     const a = filtered();
     if (!a.length) { list.innerHTML = `<div class="panel live-empty"><strong>لا توجد مباريات في هذا اليوم أو بهذه الفلاتر.</strong><p class="muted">جرّب اختيار تاريخ آخر أو غيّر البطولة. عدم ظهور مباراة لا يعني أن البطولة غير مدعومة.</p></div>`; more.hidden = true; return; }
     const page = a.slice(0, shown);
-    list.innerHTML = page.map(m => { const h = homeOf(m), v = awayOf(m), c = category(m), st = stateText(m); return `<article class="live-match" data-id="${esc(idOf(m))}" tabindex="0" role="button"><div class="live-match-head"><span class="live-league">${leagueLogoMarkup(m)}${esc(leagueName(m) || 'بطولة غير محددة')} · ${esc(time(m))}</span><span class="live-badge ${c === 'live' ? 'is-live' : c === 'finished' ? 'is-finished' : ''}">${c === 'live' ? '● ' : ''}${esc(st)}</span></div><div class="live-score"><div class="live-team">${image(h.logo, teamName(h), '', h.id)}<span>${esc(teamName(h))}</span></div><strong>${esc(score(m))}</strong><div class="live-team">${image(v.logo, teamName(v), '', v.id)}<span>${esc(teamName(v))}</span></div></div><div class="muted" style="text-align:center;margin-top:10px">اضغط لعرض التفاصيل</div></article>`; }).join('');
+    list.innerHTML = page.map(m => { const h = homeOf(m), v = awayOf(m), c = category(m), st = stateText(m); return `<article class="live-match" data-id="${esc(idOf(m))}" data-live="${c === 'live' ? '1' : '0'}" tabindex="0" role="button"><div class="live-match-head"><span class="live-league">${leagueLogoMarkup(m)}${esc(leagueName(m) || 'بطولة غير محددة')} · ${esc(time(m))}</span><span class="live-badge ${c === 'live' ? 'is-live' : c === 'finished' ? 'is-finished' : ''}">${c === 'live' ? '● ' : ''}${esc(st)}</span></div><div class="live-score"><div class="live-team">${image(h.logo, teamName(h), '', h.id)}<span>${esc(teamName(h))}</span></div><strong data-live-score>${esc(score(m))}</strong><div class="live-team">${image(v.logo, teamName(v), '', v.id)}<span>${esc(teamName(v))}</span></div></div><div class="muted" style="text-align:center;margin-top:10px">اضغط لعرض التفاصيل</div></article>`; }).join('');
     more.hidden = a.length <= shown; more.textContent = `عرض المزيد (${page.length} من ${a.length})`;
     hydrateTeamLogos(list);
+    hydrateLiveScores(list);
   }
   // Delegate card activation from the list so opening details keeps working
   // after filters, pagination, and automatic refreshes replace the card markup.
@@ -182,13 +208,18 @@
       const rawType = String(x.event_type || x.type || 'حدث').toLowerCase().replace(/[ -]/g, '_');
       const rawExtra = x.detail || x.comments || '';
       const extraLabels = { header:'ضربة رأس', penalty:'ركلة جزاء', own_goal:'هدف عكسي', normal_goal:'هدف من اللعب', yellow_card:'إنذار', red_card:'طرد' };
+      const subIn = x.sub_in_player?.name || x.player_in?.name || x.playerOn?.name || x.player_on?.name || x.in_player?.name || x.substitute?.name || '';
+      const subOut = x.sub_out_player?.name || x.player_out?.name || x.playerOff?.name || x.player_off?.name || x.out_player?.name || x.player?.name || x.player_name || '';
+      const isSubstitution = /substitution|substitute|تبديل/.test(rawType);
       return {
         type: labels[rawType] || x.event_type || x.type || 'حدث',
-        player: x.player?.name || x.player_name || x.player?.display_name || '',
+        player: isSubstitution ? '' : (x.player?.name || x.player_name || x.player?.display_name || ''),
         minute: minute == null ? '' : `${minute}${added ? `+${added}` : ''}'`,
         minuteValue: Number.parseInt(minute, 10),
         team: tid === homeOf(item).id ? teamName(homeOf(item)) : tid === awayOf(item).id ? teamName(awayOf(item)) : (x.team?.name || ''),
-        extra: extraLabels[String(rawExtra).toLowerCase().replace(/[ -]/g, '_')] || rawExtra || x.sub_in_player?.name || x.player_in?.name || x.assist?.name || (x.player_out?.name ? `خروج: ${x.player_out.name}` : '')
+        extra: isSubstitution
+          ? `⬇ نزل: ${subIn || 'غير محدد'}${subOut ? ` · ⬆ خرج: ${subOut}` : ''}`
+          : (extraLabels[String(rawExtra).toLowerCase().replace(/[ -]/g, '_')] || rawExtra || x.assist?.name || '')
       };
     });
   }
