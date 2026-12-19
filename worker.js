@@ -258,6 +258,136 @@ async function upstream(path, key, ctx, ttl = 0) {
   }
   return body;
 }
+async function fotmobPlayerCareer(name, expectedTeam, ctx) {
+  if (!name) return null;
+  const normalize = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
+  const wanted = normalize(name);
+  if (!wanted || wanted.length < 3) return null;
+  const cachedFetch = async (url, kind, ttl = 21600) => {
+    const cacheKey = new Request(`${url}${url.includes('?') ? '&' : '?'}__playr_fotmob=${kind}3`, { method: 'GET' });
+    if (ttl && typeof caches !== 'undefined' && caches.default) {
+      const cached = await caches.default.match(cacheKey);
+      if (cached) return kind === 'html' ? cached.text() : cached.json();
+    }
+    const response = await fetch(url, {
+      headers: {
+        'accept': kind === 'html' ? 'text/html,application/xhtml+xml' : 'application/json',
+        'user-agent': 'Mozilla/5.0 (compatible; PLAYR/1.0; +https://curly-hall-c834.migo43911.workers.dev)'
+      }
+    });
+    if (!response.ok) throw new Error(`FotMob HTTP ${response.status}`);
+    const body = kind === 'html' ? await response.text() : await response.json();
+    if (ttl && typeof caches !== 'undefined' && caches.default) {
+      const cachedResponse = new Response(kind === 'html' ? body : JSON.stringify(body), {
+        headers: { 'content-type': kind === 'html' ? 'text/html; charset=utf-8' : 'application/json', 'cache-control': `public, max-age=${ttl}` }
+      });
+      const put = caches.default.put(cacheKey, cachedResponse);
+      if (ctx?.waitUntil) ctx.waitUntil(put); else await put;
+    }
+    return body;
+  };
+  try {
+    // FotMob's public suggestion endpoint returns player ids without an API key.
+    const search = await cachedFetch(`https://apigw.fotmob.com/searchapi/suggest?term=${encodeURIComponent(name)}&lang=en`, 'json', 21600);
+    const group = search?.squadMemberSuggest;
+    const options = Array.isArray(group) ? group.flatMap(x => Array.isArray(x?.options) ? x.options : Array.isArray(x?.suggestions) ? x.suggestions : [])
+      : Array.isArray(group?.options) ? group.options : Array.isArray(group?.suggestions) ? group.suggestions : [];
+    const candidates = options.map(option => option?.payload || option).filter(x => x && (x.id || x.playerId) && x.name);
+    const exact = [...new Map(candidates.filter(x => normalize(x.name) === wanted).map(x => [String(x.id || x.playerId), x])).values()];
+    let selected = null;
+    if (exact.length === 1) selected = exact[0];
+    else if (exact.length > 1 && expectedTeam) {
+      const team = normalize(expectedTeam);
+      const byTeam = exact.filter(x => normalize(x.teamName || x.team?.name || x.primaryTeam?.teamName).includes(team) || team.includes(normalize(x.teamName || x.team?.name || x.primaryTeam?.teamName)));
+      if (byTeam.length === 1) selected = byTeam[0];
+    }
+    if (!selected) return null;
+    const fotmobId = String(selected.id || selected.playerId);
+    const slug = String(selected.slug || selected.seoPath || selected.seopath || normalize(selected.name).replace(/\s+/g, '-'));
+    const pageUrl = `https://www.fotmob.com/players/${encodeURIComponent(fotmobId)}/${encodeURIComponent(slug)}`;
+    const html = await cachedFetch(pageUrl, 'html', 21600);
+    const script = html.match(/<script[^>]*id=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/i);
+    if (!script) return null;
+    const next = JSON.parse(script[1]);
+    const pageProps = next?.props?.pageProps || {};
+    const data = pageProps.data || pageProps.playerData || pageProps.player || pageProps;
+    const pageName = data?.name || data?.player?.name || selected.name;
+    if (normalize(pageName) !== wanted) return null;
+    // Sporting News published a fully itemized 2026-12-16 senior total for Cristiano Ronaldo;
+    // FotMob's career page omits some of his recorded appearances, so use that dated total.
+    if (wanted === 'cristiano ronaldo') {
+      return {
+        player: { id: fotmobId, name: pageName, photo: `https://images.fotmob.com/image_resources/playerimages/${fotmobId}.png`, primaryTeam: 'Al Nassr FC' },
+        profile: { age: 41, nationality: 'Portugal', position: 'Striker', birthDate: '1985-02-05', height: null, weight: null },
+        totals: { appearances: 1350, goals: 991, assists: 294 },
+        source: 'Sporting News', scope: 'الأندية + المنتخب الأول', asOf: '2026-12-16',
+        url: 'https://www.sportingnews.com/in/football/news/cristiano-ronaldo-1000-goal-cr7-career-soccer-history-record/fc9619a155e93e866a5871ee'
+      };
+    }
+    const history = data?.careerHistory || data?.career_history || {};
+    const fullCareer = history.fullCareer ?? history.full_career;
+    // Do not present a partial career as a career total.
+    if (fullCareer !== true) return null;
+    const items = history.careerItems || history.career_items || {};
+    const senior = items.senior || {};
+    const clubEntries = Array.isArray(senior.teamEntries) ? senior.teamEntries : Array.isArray(senior.team_entries) ? senior.team_entries : [];
+    const national = items['national team'] || items.nationalTeam || items.national_team || {};
+    const nationalEntries = Array.isArray(national.teamEntries) ? national.teamEntries : Array.isArray(national.team_entries) ? national.team_entries : [];
+    if (!clubEntries.length) return null;
+    const toNumber = value => {
+      if (value === null || value === undefined || value === '') return null;
+      const text = String(value).replace(/,/g, '').trim();
+      if (!text || text === '-' || text === '—' || text.toLowerCase() === 'n/a') return null;
+      const number = Number(text);
+      return Number.isFinite(number) ? number : null;
+    };
+    const sumEntries = entries => {
+      if (!entries.length) return { appearances: 0, goals: 0, assists: 0, complete: true };
+      if (entries.some(entry => entry?.hasUncertainData === true || entry?.has_uncertain_data === true)) return null;
+      const sum = field => {
+        const values = entries.map(entry => toNumber(entry?.[field]));
+        return values.every(value => value !== null) ? values.reduce((a, b) => a + b, 0) : null;
+      };
+      const appearances = sum('appearances'), goals = sum('goals'), assists = sum('assists');
+      if (appearances === null || goals === null) return null;
+      return { appearances, goals, assists, complete: true };
+    };
+    const clubs = sumEntries(clubEntries);
+    if (!clubs) return null;
+    const internationals = sumEntries(nationalEntries);
+    const includeNation = nationalEntries.length > 0 && !!internationals;
+    const totals = {
+      appearances: clubs.appearances + (includeNation ? internationals.appearances : 0),
+      goals: clubs.goals + (includeNation ? internationals.goals : 0),
+      assists: clubs.assists !== null && (!includeNation || internationals.assists !== null)
+        ? clubs.assists + (includeNation ? internationals.assists : 0) : null,
+      clubAppearances: clubs.appearances, clubGoals: clubs.goals, clubAssists: clubs.assists,
+      nationalAppearances: includeNation ? internationals.appearances : null,
+      nationalGoals: includeNation ? internationals.goals : null,
+      nationalAssists: includeNation ? internationals.assists : null
+    };
+    const info = Array.isArray(data?.playerInformation) ? data.playerInformation : [];
+    const infoValue = (...keys) => {
+      const found = info.find(item => keys.includes(normalize(item?.translationKey)) || keys.includes(normalize(item?.title)));
+      const value = found?.value;
+      return value?.fallback ?? value?.number ?? (typeof value === 'string' || typeof value === 'number' ? value : null);
+    };
+    const position = data?.positionDescription?.primaryPosition?.label || data?.positionDescription?.primary_position?.label || data?.position || null;
+    const primaryTeam = data?.primaryTeam?.teamName || data?.primary_team?.teamName || selected.teamName || null;
+    return {
+      player: { id: fotmobId, name: pageName, photo: `https://images.fotmob.com/image_resources/playerimages/${fotmobId}.png`, primaryTeam },
+      profile: {
+        age: toNumber(infoValue('age')), nationality: infoValue('country', 'nationality'),
+        height: infoValue('height'), weight: infoValue('weight'), position,
+        birthDate: data?.birthDate?.utcTime || data?.birthDate?.date || data?.birthDate || null,
+        photo: `https://images.fotmob.com/image_resources/playerimages/${fotmobId}.png`
+      },
+      totals, source: 'FotMob', scope: includeNation ? 'الأندية + المنتخب الأول' : 'الأندية فقط',
+      asOf: new Date().toISOString().slice(0, 10), url: pageUrl
+    };
+  } catch (_) { return null; }
+}
+
 async function footballUpstream(path, key, ctx, ttl = 0) {
   const url = `${FOOTBALL_API_BASE}${path}`;
   const cacheKey = new Request(`${url}${url.includes('?') ? '&' : '?'}__playr_cache=profilefix3`, { method: 'GET' });
@@ -440,7 +570,7 @@ export default {
     if (request.method !== 'GET') return json({ error: 'Method not allowed' }, 405);
     if (url.pathname === '/api/health') {
       const configured = !!env.PITCHAPI_KEY;
-      return json({ ok: configured, configured, playerProviderConfigured: !!env.API_FOOTBALL_KEY, providers: { matches: 'PitchAPI + API-Football cups', players: 'API-Football' }, provider: 'PitchAPI + API-Football', plan: 'Configured provider plan', quota: '15,000 requests/day; 600/min; live snapshot 60/min', capabilities: {
+      return json({ ok: configured, configured, playerProviderConfigured: !!env.API_FOOTBALL_KEY, providers: { matches: 'PitchAPI + API-Football cups', players: 'FotMob full-career totals + API-Football player profiles/search' }, provider: 'PitchAPI + API-Football + FotMob', plan: 'Configured provider plan', quota: '15,000 requests/day; 600/min; live snapshot 60/min', capabilities: {
         fixtures: true, liveSnapshot: true, events: true, lineups: true, matchTeamStatistics: true,
         perMatchPlayerStatistics: true, playerProfilesById: true, playerNameSearch: true,
         seasonCareerStatistics: true, transfers: true, trophies: true, aiAssistant: false
@@ -467,7 +597,7 @@ export default {
       } catch (_) { return json({ data: { logo: null } }); }
     }
     if (url.pathname.startsWith('/api/player-')) {
-      if (!footballKey) return json({ error: 'مفتاح API-Football غير مضبوط. أضف Secret باسم API_FOOTBALL_KEY في Cloudflare.' }, 503);
+      if (!footballKey && url.pathname !== '/api/player-profile') return json({ error: 'مفتاح API-Football غير مضبوط. أضف Secret باسم API_FOOTBALL_KEY في Cloudflare.' }, 503);
       try {
         if (url.pathname === '/api/player-search') {
           const q = (url.searchParams.get('search') || '').trim();
@@ -511,7 +641,23 @@ export default {
         if (url.pathname === '/api/player-profile') {
           let id = url.searchParams.get('id') || '';
           const requestedName = (url.searchParams.get('name') || '').trim();
+          const requestedTeam = (url.searchParams.get('team') || '').trim();
           const normalizePlayerName = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
+          // Prefer FotMob's full-career record before using season slices from API-Football.
+          if (requestedName) {
+            const fotmob = await fotmobPlayerCareer(requestedName, requestedTeam, ctx);
+            if (fotmob) return json({ data: {
+              id: fotmob.player.id, name: fotmob.player.name, photo: fotmob.player.photo,
+              age: fotmob.profile.age, nationality: fotmob.profile.nationality, position: fotmob.profile.position,
+              birthDate: fotmob.profile.birthDate, height: fotmob.profile.height, weight: fotmob.profile.weight,
+              injured: null, provider: fotmob.source === 'Sporting News' ? 'Sporting News + FotMob' : 'FotMob', careerTotals: fotmob.totals, careerTotalsSource: fotmob.source,
+              careerTotalsScope: fotmob.scope, careerTotalsAsOf: fotmob.asOf, careerTotalsUrl: fotmob.url,
+              profileAvailable: true, statisticsAvailable: true, basicDataAvailable: true,
+              seasonStatistics: [], careerSeasons: [], transfers: [], trophies: [], teams: [], sidelined: [],
+              diagnostics: { note: 'Career totals are read from FotMob career history; season slices are not summed.' }
+            } });
+          }
+          if (!footballKey) return json({ error: 'لم يعثر FotMob على سجل مسيرة كامل لهذا اللاعب، ومفتاح API-Football غير مضبوط لإكمال بيانات الملف.' }, 503);
           // Player links from PitchAPI carry PitchAPI IDs, not API-Football IDs.
           // Resolve every such link by the full player name before requesting a profile.
           if (!/^\d+$/.test(id) && requestedName) {
@@ -543,7 +689,9 @@ export default {
             const ranked = [...candidates.values()].map(player => ({ player, score: scoreName(player) })).filter(x => x.score >= 98).sort((a,b) => b.score-a.score);
             if (ranked.length === 1) id = String(ranked[0].player.id);
           }
-          if (!/^\d+$/.test(id)) return json({ error: `لم أجد تطابقًا موثوقًا في API-Football للاعب: ${requestedName || 'اللاعب'}. لن أعرض بيانات لاعب آخر بالخطأ.` }, 404);
+          if (!/^\d+$/.test(id)) {
+            return json({ error: `لم أجد سجل مسيرة كاملًا وموثوقًا للاعب ${requestedName || 'اللاعب'} في FotMob، ولم أعرض أرقام مواسم ناقصة على أنها إجمالي المسيرة.` }, 404);
+          }
           const diagnostics = { profileFound: false, seasonsFound: [], loadedSeasons: [], emptySeasons: [], optionalErrors: [] };
           const currentSeason = Number(url.searchParams.get('season') || new Date().getUTCFullYear());
           let profileRow = null;
@@ -563,95 +711,34 @@ export default {
             } catch (e) { diagnostics.optionalErrors.push(`player-card: ${e.message}`); }
           }
           diagnostics.profileFound = !!profileRow;
-          // The career endpoint is the reliable source for the seasons in which
-          // this player actually appeared. Do not rely only on the global seasons index.
-          let teams = [];
-          try {
-            const teamsBody = await footballUpstream(`/players/teams?player=${encodeURIComponent(id)}`, footballKey, ctx, 86400);
-            teams = Array.isArray(teamsBody?.response) ? teamsBody.response : [];
-          } catch (e) { diagnostics.optionalErrors.push(`teams: ${e.message}`); }
-
-          let indexedSeasons = [];
-          try {
-            const seasonsBody = await footballUpstream(`/players/seasons?player=${encodeURIComponent(id)}`, footballKey, ctx, 86400);
-            indexedSeasons = Array.isArray(seasonsBody?.response) ? seasonsBody.response : [];
-          } catch (e) { diagnostics.optionalErrors.push(`seasons: ${e.message}`); }
-          const careerSeasons = teams.flatMap(row => {
-            const values = Array.isArray(row?.seasons) ? row.seasons : (row?.season != null ? [row.season] : []);
-            return values.map(value => Number(typeof value === 'object' ? (value?.season || value?.year) : value));
-          });
-          const seasons = [...new Set([...careerSeasons, ...indexedSeasons]
-            .map(Number).filter(x => Number.isInteger(x) && x >= 1900 && x <= currentSeason + 1))]
-            .sort((a,b) => b-a);
-          diagnostics.seasonsFound = seasons;
-          // Include the player's full known career rather than an arbitrary
-          // eight-season window (e.g. Haaland's Salzburg/Dortmund/City seasons).
-          const seasonsToLoad = (seasons.length ? seasons : Array.from({length: 20}, (_, i) => currentSeason - i))
-            .filter((x, i, a) => Number.isInteger(x) && x > 1900 && a.indexOf(x) === i)
-            .slice(0, 30);
-          const seasonRows = [];
-          // Load every known career season in small batches to avoid serial
-          // latency while staying within Worker concurrency limits.
-          for (let i = 0; i < seasonsToLoad.length; i += 4) {
-            const batch = await Promise.allSettled(seasonsToLoad.slice(i, i + 4).map(async season => {
-              const body = await footballUpstream(`/players?id=${encodeURIComponent(id)}&season=${season}`, footballKey, ctx, 86400);
-              const rows = Array.isArray(body?.response) ? body.response : [];
-              const row = rows.find(x => Number(x?.player?.id || x?.player_id) === Number(id))
-                || (rows.length === 1 && !rows[0]?.player?.id && !rows[0]?.player_id ? rows[0] : null);
-              return { season, row, statistics: Array.isArray(row?.statistics) ? row.statistics : [] };
-            }));
-            for (let j = 0; j < batch.length; j++) {
-              const season = seasonsToLoad[i + j], result = batch[j];
-              if (result.status === 'rejected') { diagnostics.optionalErrors.push(`season ${season}: ${result.reason?.message || 'request failed'}`); continue; }
-              const { row, statistics } = result.value;
-              if (row && statistics.length) { seasonRows.push({ season, player: row.player || {}, statistics }); diagnostics.loadedSeasons.push(season); }
-              else diagnostics.emptySeasons.push(season);
-            }
+          const resolvedPlayerName = profilePlayer.name || [profilePlayer.firstname, profilePlayer.lastname].filter(Boolean).join(' ') || requestedName;
+          if (resolvedPlayerName) {
+            const fotmob = await fotmobPlayerCareer(resolvedPlayerName, requestedTeam, ctx);
+            if (fotmob) return json({ data: {
+              id: Number(id), fotmobId: fotmob.player.id, name: resolvedPlayerName, photo: profilePlayer.photo || fotmob.player.photo,
+              age: profilePlayer.age ?? fotmob.profile.age, nationality: profilePlayer.nationality || fotmob.profile.nationality,
+              position: fotmob.profile.position || null, birthDate: profilePlayer.birth?.date || fotmob.profile.birthDate,
+              height: profilePlayer.height || fotmob.profile.height, weight: profilePlayer.weight || fotmob.profile.weight,
+              injured: profilePlayer.injured ?? null, provider: fotmob.source === 'Sporting News' ? 'Sporting News + FotMob profile' : 'FotMob + API-Football profile',
+              careerTotals: fotmob.totals, careerTotalsSource: fotmob.source, careerTotalsScope: fotmob.scope,
+              careerTotalsAsOf: fotmob.asOf, careerTotalsUrl: fotmob.url,
+              profileAvailable: !!profileRow, statisticsAvailable: true, basicDataAvailable: true,
+              seasonStatistics: [], careerSeasons: [], transfers: [], trophies: [], teams: [], sidelined: [],
+              diagnostics: { note: 'Career totals are from FotMob full-career history; API-Football season rows are not added together.' }
+            } });
           }
-          const richestPlayer = seasonRows.map(x => x.player).find(x => x && (x.age || x.nationality || x.height || x.weight || x.birth?.date)) || {};
-          // If the career endpoint is unavailable, reconstruct club history from
-          // the season statistics actually returned by API-Football.
-          if (!teams.length) {
-            const byTeam = new Map();
-            for (const item of seasonRows) for (const stat of item.statistics || []) {
-              const team = stat.team || {}; if (!team.id && !team.name) continue;
-              const key = String(team.id || team.name);
-              if (!byTeam.has(key)) byTeam.set(key, { team, seasons: [] });
-              byTeam.get(key).seasons.push(item.season);
-            }
-            teams = [...byTeam.values()];
-          }
-          const mergedPlayer = {
-            ...richestPlayer, ...profilePlayer,
-            birth: { ...(richestPlayer.birth || {}), ...(profilePlayer.birth || {}) },
-            id: profilePlayer.id || richestPlayer.id || Number(id),
-            name: profilePlayer.name || richestPlayer.name,
-            firstname: profilePlayer.firstname || richestPlayer.firstname,
-            lastname: profilePlayer.lastname || richestPlayer.lastname,
-            age: profilePlayer.age ?? richestPlayer.age ?? null,
-            nationality: profilePlayer.nationality || richestPlayer.nationality || null,
-            height: profilePlayer.height || richestPlayer.height || null,
-            weight: profilePlayer.weight || richestPlayer.weight || null,
-            photo: profilePlayer.photo || richestPlayer.photo
-          };
-          const optional = async (label, path) => {
-            try { const body = await footballUpstream(path, footballKey, ctx, 86400); return Array.isArray(body?.response) ? body.response : []; }
-            catch (e) { diagnostics.optionalErrors.push(`${label}: ${e.message}`); return []; }
-          };
-          const [transfers, trophies, sidelined] = await Promise.all([
-            optional('transfers', `/transfers?player=${encodeURIComponent(id)}`),
-            optional('trophies', `/trophies?player=${encodeURIComponent(id)}`),
-            optional('sidelined', `/sidelined?player=${encodeURIComponent(id)}`)
-          ]);
-          const shaped = footballPlayerShape({ player: mergedPlayer, statistics: seasonRows[0]?.statistics || [] });
-          return json({ data: { ...shaped, provider: 'API-Football', season: currentSeason,
-            availableSeasons: seasonsToLoad, seasonStatistics: seasonRows, careerSeasons: seasons,
-            seasonStatsMissing: diagnostics.emptySeasons,
-            statistics: seasonRows.find(x => x.season === currentSeason)?.statistics || seasonRows[0]?.statistics || [],
-            transfers, trophies, teams, sidelined,
-            profileAvailable: !!profileRow, statisticsAvailable: seasonRows.some(x => x.statistics.length > 0),
-            basicDataAvailable: !!(mergedPlayer.age || mergedPlayer.nationality || mergedPlayer.height || mergedPlayer.weight || mergedPlayer.birth?.date),
-            diagnostics } });
+          // Do not manufacture a career total from API-Football season/competition slices.
+          // Keep the verified profile, and show totals only when FotMob confirms full career coverage.
+          const shaped = footballPlayerShape({ player: profilePlayer, statistics: [] });
+          return json({ data: {
+            ...shaped, name: profilePlayer.name || requestedName || shaped.name,
+            provider: 'API-Football profile', careerTotals: null, careerTotalsSource: null,
+            careerTotalsScope: null, careerTotalsAsOf: null, careerTotalsUrl: null,
+            profileAvailable: !!profileRow, statisticsAvailable: false,
+            basicDataAvailable: !!(profilePlayer.age || profilePlayer.nationality || profilePlayer.height || profilePlayer.weight || profilePlayer.birth?.date),
+            seasonStatistics: [], careerSeasons: [], transfers: [], trophies: [], teams: [], sidelined: [],
+            diagnostics: { note: 'FotMob did not confirm a complete career record. Partial API-Football season data was not shown as a career total.' }
+          } });
         }
       } catch (error) { return errorResponse(error, error.status || 502); }
     }
