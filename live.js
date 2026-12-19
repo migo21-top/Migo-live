@@ -15,7 +15,7 @@
   const teamName = t => typeof t === 'string' ? t : (t?.name || t?.shortName || t?.displayName || 'غير معروف');
   const leagueName = m => m?.league?.name || m?.competition?.name || m?.leagueName || '';
   const leagueId = m => String(m?.league?.id ?? m?.competition?.id ?? m?.league?.name ?? m?.leagueName ?? '');
-  const leagueLogo = m => m?.league?.image_url || m?.competition?.image_url || (/^\d+$/.test(leagueId(m)) ? `https://media.api-sports.io/football/leagues/${leagueId(m)}.png` : '');
+  const leagueLogo = m => m?.league?.image_url || m?.competition?.image_url || ''; 
   const countryName = m => m?.country?.name || m?.league?.country?.name || m?.league?.country || '';
   const countryCode = m => String(m?.country?.code || m?.league?.country?.code || '');
   const stateText = m => String(m?.state?.description || m?.status?.description || m?.status || 'غير معروف');
@@ -47,6 +47,18 @@
     more.hidden = a.length <= shown; more.textContent = `عرض المزيد (${page.length} من ${a.length})`;
     list.querySelectorAll('[data-id]').forEach(el => { const go = () => details(el.dataset.id); el.addEventListener('click', go); el.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } }); });
     hydrateTeamLogos(list);
+    hydrateLeagueLogos(list);
+  }
+  async function hydrateLeagueLogos(root) {
+    const nodes = [...root.querySelectorAll('.league-logo-placeholder[data-league-name]')];
+    await Promise.all(nodes.map(async node => {
+      try {
+        const data = unwrap(await api(`/api/league-logo?name=${encodeURIComponent(node.dataset.leagueName)}`));
+        if (!data?.logo) { node.remove(); return; }
+        const img = document.createElement('img'); img.className = 'live-league-logo'; img.alt = ''; img.loading = 'lazy'; img.src = data.logo;
+        img.onerror = () => img.remove(); node.replaceWith(img);
+      } catch (_) { node.remove(); }
+    }));
   }
   async function hydrateTeamLogos(root) {
     const placeholders = [...root.querySelectorAll('.team-logo-fallback[data-team-id]')];

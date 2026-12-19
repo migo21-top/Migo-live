@@ -448,6 +448,18 @@ export default {
     }
     const key = env.PITCHAPI_KEY;
     const footballKey = env.API_FOOTBALL_KEY;
+    if (url.pathname === '/api/league-logo') {
+      if (!footballKey) return json({ data: { logo: null } });
+      const name = (url.searchParams.get('name') || '').trim();
+      if (!name) return json({ data: { logo: null } });
+      try {
+        const body = await footballUpstream(`/leagues?search=${encodeURIComponent(name)}`, footballKey, ctx, 86400);
+        const rows = Array.isArray(body?.response) ? body.response : [];
+        const norm = x => String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+        const exact = rows.find(x => norm(x?.league?.name) === norm(name)) || rows.find(x => norm(x?.league?.name).includes(norm(name)) || norm(name).includes(norm(x?.league?.name)));
+        return json({ data: { logo: exact?.league?.logo || null } });
+      } catch (_) { return json({ data: { logo: null } }); }
+    }
     if (url.pathname.startsWith('/api/player-')) {
       if (!footballKey) return json({ error: 'مفتاح API-Football غير مضبوط. أضف Secret باسم API_FOOTBALL_KEY في Cloudflare.' }, 503);
       try {

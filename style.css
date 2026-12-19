@@ -440,3 +440,4 @@ main{min-height:calc(100vh - 150px)}
 /* League crests in match cards */
 .live-league{display:inline-flex;align-items:center;gap:7px;min-width:0}
 .live-league-logo{width:22px;height:22px;object-fit:contain;flex:0 0 22px}
+.league-logo-placeholder{display:inline-block;flex:0 0 22px;width:22px;height:22px}
