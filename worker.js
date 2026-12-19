@@ -313,57 +313,60 @@ async function getCatalogue(key, ctx) {
   return arr(unwrap(body));
 }
 function supportedLeagues(catalogue) {
-  return catalogue.filter(x => x && x.id).flatMap(x => {
-    const code = String(x.country_code || '').toUpperCase();
-    const name = String(x.name || '').trim().toLowerCase().replace(/[’']/g, '').replace(/\s+/g, ' ');
-    const lowerTierOrWomen = /\b(2|ii|women|womens|female|feminine|segunda|hypermotion)\b/.test(name) || /2\.\s*bundesliga/.test(name);
-    if (!lowerTierOrWomen) {
-      const uefa = UEFA_COMPETITIONS.find(c => c.test.test(name) && !/africa|caf/.test(name));
-      if (uefa) return [{ ...x, label: uefa.label, country_name: 'أوروبا', group: 'بطولات أوروبا', featured: true, source: 'PitchAPI' }];
-    }
-    const featured = lowerTierOrWomen ? null : FEATURED.find(t => t.aliases.some(alias => name.includes(alias)) && t.country.includes(code));
-    if (!featured) return [];
-    return [{ ...x, label: featured.label, country_name: countryLabel(code, typeof x.country === 'string' ? x.country : (x.country?.name || x.country_name || '')), group: 'الدوريات', featured: true, source: 'PitchAPI' }];
+  // PitchAPI's /leagues catalogue is authoritative: include every competition
+  // it returns (currently 77), not a hand-picked subset of countries or tiers.
+  return catalogue.filter(x => x && x.id).map(x => {
+    const code = String(x.country_code || x.country?.code || '').toUpperCase();
+    const originalName = String(x.name || 'Competition');
+    const label = competitionLabel(originalName, code);
+    const isUefa = /champions league|europa league|conference league/i.test(originalName) && !/africa|caf/i.test(originalName);
+    const countryName = countryLabel(code, typeof x.country === 'string' ? x.country : (x.country?.name || x.country_name || ''));
+    return {
+      ...x,
+      label,
+      country_name: isUefa ? 'أوروبا' : countryName,
+      group: isUefa ? 'بطولات أوروبا' : competitionGroup(originalName, code),
+      featured: true,
+      source: 'PitchAPI'
+    };
   });
 }
 
 async function getDomesticCupLeagues(key, season, ctx) {
   if (!key) return [];
   const normalize = value => String(value || '').toLowerCase().replace(/[’']/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
-  const lists = await Promise.all(DOMESTIC_CUPS.map(async spec => {
-    try {
-      const body = await footballUpstream(`/leagues?country=${encodeURIComponent(spec.country)}&season=${season}`, key, ctx, 86400);
-      const rows = Array.isArray(body.response) ? body.response : [];
-      return rows.filter(row => spec.names.some(name => normalize(row.league?.name) === normalize(name)))
-        .map(row => ({ id: `af_${row.league.id}`, apiFootballId: row.league.id, name: row.league.name,
-          label: spec.country === 'Egypt' && /^cup$/i.test(row.league.name) ? 'كأس مصر' :
-            spec.country === 'Saudi-Arabia' ? 'كأس خادم الحرمين الشريفين' : row.league.name,
-          country_name: spec.country === 'Saudi-Arabia' ? 'السعودية' : spec.country,
-          country_code: row.country?.code || '', group: 'الكؤوس المحلية', featured: true, source: 'API-Football', season }));
-    } catch { return []; }
-  }));
-  // Search CAF as a competition family rather than searching the full title;
-  // API-Football's search parameter is a fuzzy name/country lookup.
-  const extras = await Promise.all([
-    (async () => {
-      try {
-        const body = await footballUpstream(`/leagues?country=Egypt&season=${season}`, key, ctx, 86400);
-        return (body.response || []).filter(row => /^(premier league)$/i.test(String(row.league?.name || '')))
-          .map(row => ({ id: `af_${row.league.id}`, apiFootballId: row.league.id, name: row.league.name, label: 'الدوري المصري الممتاز', country_name: 'مصر', country_code: row.country?.code || 'EG', group: 'الدوريات', featured: true, source: 'API-Football', season }));
-      } catch { return []; }
-    })(),
-    (async () => {
-      try {
-        const body = await footballUpstream(`/leagues?search=CAF&season=${season}`, key, ctx, 86400);
-        return (body.response || []).filter(row => /^CAF (Champions League|Confederation Cup)$/i.test(String(row.league?.name || '')))
-          .map(row => ({ id: `af_${row.league.id}`, apiFootballId: row.league.id, name: row.league.name,
-            label: /^CAF Champions League$/i.test(row.league.name) ? 'دوري أبطال أفريقيا' : 'كأس الكونفدرالية الأفريقية',
-            country_name: 'أفريقيا', country_code: 'CAF', group: 'بطولات أفريقيا', featured: true, source: 'API-Football', season }));
-      } catch { return []; }
-    })()
+  // Exactly two cached discovery requests: one broad cup lookup (including
+  // Egypt and Saudi domestic cups), and one CAF lookup.
+  const [cupResult, cafResult] = await Promise.allSettled([
+    footballUpstream(`/leagues?search=Cup&season=${season}`, key, ctx, 86400),
+    footballUpstream(`/leagues?search=CAF&season=${season}`, key, ctx, 86400)
   ]);
-  return [...lists.flat(), ...extras.flat()].filter((item, index, all) => all.findIndex(x => x.id === item.id) === index);
+  const cupRows = cupResult.status === 'fulfilled' && Array.isArray(cupResult.value?.response) ? cupResult.value.response : [];
+  const cafRows = cafResult.status === 'fulfilled' && Array.isArray(cafResult.value?.response) ? cafResult.value.response : [];
+  const wantedCups = new Set(['fa cup', 'efl cup', 'league cup', 'copa del rey', 'dfb pokal', 'coppa italia', 'coupe de france', 'cup', 'egypt cup', 'egyptian cup', "king s cup", 'kings cup', 'king cup']);
+  const domestic = cupRows.filter(row => {
+    const name = normalize(row.league?.name);
+    const country = String(row.country?.name || row.league?.country || '').toLowerCase();
+    const egyptCup = wantedCups.has(name) && /egypt/.test(country);
+    const saudiCup = /^(king s cup|kings cup|king cup)$/.test(name) && /saudi/.test(country);
+    const euroCup = wantedCups.has(name) && !/egypt|saudi/.test(country);
+    return egyptCup || saudiCup || euroCup;
+  }).map(row => {
+    const name = String(row.league?.name || 'Cup');
+    const country = String(row.country?.name || row.league?.country || '');
+    const normalized = normalize(name);
+    const label = /egypt/.test(country) ? 'كأس مصر' : /saudi/.test(country) ? 'كأس خادم الحرمين الشريفين' : name;
+    return { id: `af_${row.league.id}`, apiFootballId: row.league.id, name, label,
+      country_name: /egypt/.test(country) ? 'مصر' : /saudi/.test(country) ? 'السعودية' : country,
+      country_code: row.country?.code || '', group: 'الكؤوس المحلية', featured: true, source: 'API-Football', season };
+  });
+  const caf = cafRows.filter(row => /^CAF (Champions League|Confederation Cup)$/i.test(String(row.league?.name || '')))
+    .map(row => ({ id: `af_${row.league.id}`, apiFootballId: row.league.id, name: row.league.name,
+      label: /^CAF Champions League$/i.test(row.league.name) ? 'دوري أبطال أفريقيا' : 'كأس الكونفدرالية الأفريقية',
+      country_name: 'أفريقيا', country_code: 'CAF', group: 'بطولات أفريقيا', featured: true, source: 'API-Football', season }));
+  return [...domestic, ...caf].filter((item, index, all) => all.findIndex(x => x.id === item.id) === index);
 }
+
 function apiFootballCupMatch(row) {
   const f = row.fixture || {}, l = row.league || {}, h = row.teams?.home || {}, a = row.teams?.away || {};
   const status = f.status?.short || 'NS';
@@ -399,7 +402,7 @@ export default {
         fixtures: true, liveSnapshot: true, events: true, lineups: true, matchTeamStatistics: true,
         perMatchPlayerStatistics: true, playerProfilesById: true, playerNameSearch: true,
         seasonCareerStatistics: true, transfers: true, trophies: true, aiAssistant: false
-      }, featuredLeagues: FEATURED.map(x => x.key), competitions: 'five major European leagues, Egypt, Saudi Arabia, domestic cups, UEFA Champions League, Europa League and Conference League' });
+      }, featuredLeagues: FEATURED.map(x => x.key), competitions: 'all competitions returned by PitchAPI catalogue (77 published), plus domestic cups and CAF competitions discovered through two cached API-Football requests' });
     }
     const key = env.PITCHAPI_KEY;
     const footballKey = env.API_FOOTBALL_KEY;
@@ -558,7 +561,7 @@ export default {
         return json({ data: combined, pagination: { total: combined.length }, meta: {
           provider: 'PitchAPI + API-Football', date: selectedDate, timezone: TZ, utcDatesQueried: utcDates,
           catalogueCompetitions: allCompetitions.length, featuredLeagues: FEATURED.map(x => x.label), uefaCompetitions: UEFA_COMPETITIONS.map(x => x.label), domesticCups: cupLeagues.map(x => x.label), unavailableCompetitions: UNAVAILABLE_COMPETITIONS,
-          note: 'الدوريات السبعة + الكؤوس المحلية المختارة + بطولات UEFA وCAF، مع دعم احتياطي للدوري المصري.'
+          note: 'كل بطولات PitchAPI الموجودة في الفهرس (77 حسب التغطية المنشورة)، مع كؤوس محلية وبطولات CAF من API-Football عبر طلبي اكتشاف مخزنين لمدة 24 ساعة.'
         } });
       }
 
