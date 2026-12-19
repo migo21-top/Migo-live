@@ -181,30 +181,40 @@
     if (providerTeams.some(team => Array.isArray(team.statistics))) return providerTeams.map(team => `<div class="stats-team-block"><h4>${esc(team.team?.name || 'الفريق')}</h4>${(team.statistics || []).map(stat => `<div class="live-event"><span>${esc(stat.type || stat.key || 'إحصائية')}</span><b>${esc(stat.value ?? '—')}</b></div>`).join('')}</div>`).join('');
     return '<p class="muted">إحصائيات المباراة غير متاحة حتى الآن.</p>';
   }
-  const statLabels = { rating: 'التقييم', minutes: 'دقائق اللعب', minutes_played: 'دقائق اللعب', goals: 'الأهداف', assists: 'التمريرات الحاسمة', xg: 'الأهداف المتوقعة', xa: 'التمريرات المتوقعة', shots: 'التسديدات', shots_on_target: 'تسديدات على المرمى', touches: 'لمسات', passes: 'التمريرات', accurate_passes: 'تمريرات صحيحة', tackles: 'التدخلات', interceptions: 'الاعتراضات', clearances: 'التشتيت', recoveries: 'استعادة الكرة', duels_won: 'الالتحامات الناجحة', saves: 'التصديات', yellow_cards: 'بطاقات صفراء', red_cards: 'بطاقات حمراء' };
+  const statLabels = { rating: 'التقييم', minutes: 'دقائق اللعب', minutes_played: 'دقائق اللعب', goals: 'الأهداف', assists: 'التمريرات الحاسمة', xg: 'الأهداف المتوقعة', xa: 'التمريرات المتوقعة', xg_and_xa: 'الأهداف والتمريرات المتوقعة', shots: 'التسديدات', shots_on_target: 'تسديدات على المرمى', touches: 'اللمسات', passes: 'التمريرات', accurate_passes: 'التمريرات الدقيقة', chances_created: 'الفرص المصنوعة', top_stats: 'أبرز الإحصائيات', defensive_actions: 'الإجراءات الدفاعية', expected_assists: 'التمريرات الحاسمة المتوقعة', tackles: 'التدخلات', interceptions: 'الاعتراضات', clearances: 'التشتيت', recoveries: 'استعادة الكرة', duels_won: 'الالتحامات الناجحة', saves: 'التصديات', yellow_cards: 'بطاقات صفراء', red_cards: 'بطاقات حمراء', key_passes: 'التمريرات المفتاحية', dribbles: 'المراوغات', fouls: 'الأخطاء', offsides: 'التسلل', rating_title: 'التقييم' };
   function flattenStats(stats) {
     const out = [], seen = new Set();
-    const walk = (value, path = []) => {
-      if (Array.isArray(value)) { value.forEach(v => walk(v, path)); return; }
+    const add = (key, value) => {
+      if (value === null || value === undefined || value === '' || typeof value === 'boolean') return;
+      if (typeof value === 'object') {
+        if (value.value !== undefined) value = value.value;
+        else if (value.display_value !== undefined) value = value.display_value;
+        else if (value.total !== undefined) value = value.total;
+        else value = Object.values(value).filter(v => v !== null && v !== undefined).join(' / ');
+      }
+      const label = statLabels[String(key).toLowerCase()] || String(key).replaceAll('_', ' ');
+      const signature = `${label}:${value}`;
+      if (!seen.has(signature)) { seen.add(signature); out.push([label, value]); }
+    };
+    const walk = value => {
+      if (Array.isArray(value)) { value.forEach(walk); return; }
       if (!value || typeof value !== 'object') return;
+      // PitchAPI typed metrics use { key: 'goals', integer: 2 } or
+      // { key: 'rating', double: 6.15 }. The old renderer treated the
+      // metadata fields as separate metrics, producing chips like
+      // "goals: key" and "integer: 0".
+      if (typeof value.key === 'string') {
+        const typed = ['integer', 'double', 'string', 'fractionWithPercentage', 'percentage', 'value', 'total', 'display_value'].find(k => Object.prototype.hasOwnProperty.call(value, k));
+        if (typed) { add(value.key, value[typed]); return; }
+      }
       const metricKey = value.key || value.type || value.name || value.title;
       if (metricKey && ('value' in value || 'total' in value || 'display_value' in value)) {
-        const key = String(metricKey).toLowerCase();
-        if (value.type !== 'boolean' && value.value_type !== 'boolean') {
-          const metricValue = value.value ?? value.display_value ?? value.total ?? '—';
-          const shown = value.total != null && value.value != null && value.total !== value.value ? `${value.value} / ${value.total}` : metricValue;
-          out.push([statLabels[key] || value.label || value.title || value.name || String(metricKey).replaceAll('_', ' '), shown]);
-        }
+        add(metricKey, value.value ?? value.display_value ?? value.total);
         return;
       }
       for (const [key, child] of Object.entries(value)) {
-        if (['player','id','player_id','team_id','match_id','name','image_url','photo','shirt_number','team','league','grid','pos','position','number'].includes(key)) continue;
-        if (child && typeof child === 'object') walk(child, [...path, key]);
-        else if (child !== null && child !== undefined && child !== '') {
-          const label = statLabels[key] || key.replaceAll('_', ' ');
-          const signature = `${label}:${child}`;
-          if (!seen.has(signature) && typeof child !== 'boolean') { seen.add(signature); out.push([label, child]); }
-        }
+        if (['player','id','player_id','team_id','match_id','name','image_url','photo','shirt_number','team','league','grid','pos','position','number','key','type'].includes(key)) continue;
+        if (child && typeof child === 'object') walk(child);
       }
     };
     walk(stats);
