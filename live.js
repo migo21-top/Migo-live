@@ -22,9 +22,13 @@
   const stateText = m => String(m?.state?.description || m?.status?.description || m?.status || 'غير معروف');
   function category(m) {
     const s = `${m?.state?.category || ''} ${m?.status?.short || ''} ${stateText(m)}`.toLowerCase();
-    if (/not.?started|scheduled|upcoming/.test(s)) return 'upcoming';
-    if (/live|in.?play|started|first.?half|second.?half|half.?time|extra.?time|penalt|جارية/.test(s)) return 'live';
-    if (/finished|full.?time|ended|final|انتهت|postponed|مؤجلة|cancel|ملغاة|awarded/.test(s)) return 'finished';
+    if (/postponed|مؤجلة|cancel|ملغاة|abandon/.test(s)) return 'finished';
+    if (/finished|full.?time|ended|final|انتهت|awarded|(^|\s)ft($|\s)/.test(s)) return 'finished';
+    if (/live|in.?play|started|first.?half|second.?half|half.?time|extra.?time|penalt|مباشرة|جارية|(^|\s)(1h|2h|ht)($|\s)/.test(s)) return 'live';
+    // A few fixtures retain NS/scheduled status after kickoff. Infer live only
+    // during the expected match window, and never override a finished status.
+    const start = kickoff(m), elapsed = Date.now() - start;
+    if (start && elapsed >= -2 * 60_000 && elapsed <= 4.5 * 60 * 60_000) return 'live';
     return 'upcoming';
   }
   const kickoff = m => { const n = Date.parse(m?.date || m?.startDate || ''); return Number.isFinite(n) ? n : 0; };
@@ -89,8 +93,8 @@
     if (oldL && !leagues.some(x => String(x.id) === oldL)) league.value = '';
     if (oldC && !countries.some(x => String(x.code) === oldC)) country.value = '';
   }
-  async function load() {
-    const seq = ++requestSeq; $('load-matches').disabled = true; error.hidden = true; status.textContent = 'جارٍ تحميل المباريات...'; list.innerHTML = '<div class="panel">جارٍ تحميل المباريات...</div>';
+  async function load(silent = false) {
+    const seq = ++requestSeq; $('load-matches').disabled = true; error.hidden = true; if (!silent) { status.textContent = 'جارٍ تحميل المباريات...'; list.innerHTML = '<div class="panel">جارٍ تحميل المباريات...</div>'; }
     try {
       const health = await api('/api/health');
       if (!health.configured) throw Error('مفتاح PitchAPI غير مضبوط في Cloudflare باسم PITCHAPI_KEY.');
@@ -99,11 +103,11 @@
       const all = rows(p); if (seq !== requestSeq) return; matches = all;
       loadOptionsForDay(matches);
       shown = 18; render();
-      status.textContent = `PitchAPI · ${matches.length} مباراة · ${p.meta?.catalogueCompetitions || 'كل البطولات المتاحة'} بطولة · توقيت القاهرة`;
+      status.textContent = `PitchAPI · ${matches.length} مباراة · توقيت القاهرة`;
       const coverage = $('coverage-note'); if (coverage && Array.isArray(p.meta?.unavailableCompetitions)) coverage.hidden = false;
       status.className = 'api-status ok';
     } catch (e) {
-      if (seq !== requestSeq) return; status.textContent = 'غير متصل'; status.className = 'api-status bad'; error.textContent = e.message; error.hidden = false; list.innerHTML = '<div class="panel live-empty">تعذر تحميل المباريات. راجع مفتاح PitchAPI في Cloudflare.</div>';
+      if (seq !== requestSeq) return; status.textContent = 'غير متصل'; status.className = 'api-status bad'; error.textContent = e.message; error.hidden = false; if (!silent) list.innerHTML = '<div class="panel live-empty">تعذر تحميل المباريات. راجع مفتاح PitchAPI في Cloudflare.</div>';
     } finally { if (seq === requestSeq) $('load-matches').disabled = false; }
   }
   function pitch(teamObj, side, matchId) {
@@ -240,7 +244,12 @@
   [team, league, country, sort].forEach(el => { el.addEventListener('input', () => { shown = 18; render(); }); el.addEventListener('change', () => { shown = 18; render(); }); });
   document.querySelectorAll('.live-tab').forEach(b => b.addEventListener('click', () => { document.querySelectorAll('.live-tab').forEach(x => x.classList.remove('active')); b.classList.add('active'); activeTab = b.dataset.tab; shown = 18; render(); }));
   more.addEventListener('click', () => { shown += 18; render(); });
-  $('toggle-auto').addEventListener('click', () => { auto = !auto; $('toggle-auto').textContent = auto ? 'تحديث تلقائي: كل دقيقة' : 'تحديث تلقائي: متوقف'; clearInterval(timer); if (auto) timer = setInterval(() => { if (date.value === today() && document.visibilityState === 'visible') load(); }, 60000); });
-  $('toggle-auto').textContent = 'تحديث تلقائي: متوقف';
+  function setAuto(enabled) {
+    auto = enabled; clearInterval(timer);
+    $('toggle-auto').textContent = auto ? 'التحديث المباشر: يعمل' : 'التحديث المباشر: متوقف';
+    if (auto) timer = setInterval(() => { if (date.value === today() && document.visibilityState === 'visible') load(true); }, 30000);
+  }
+  $('toggle-auto').addEventListener('click', () => setAuto(!auto));
+  setAuto(true);
   load();
 })();

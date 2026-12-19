@@ -1,19 +1,15 @@
 <!doctype html>
 <html lang="ar" dir="rtl">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PLAYR — كرة القدم في مكان واحد</title><link rel="stylesheet" href="style.css"><script defer src="live.js"></script><script defer src="home-search.js"></script></head>
-<body><div class="wrap"><header class="top"><a class="brand" href="index.html">PLAYR<span>.</span></a><nav class="nav"><a href="#player-search" class="active">البحث</a><a href="#live-page">المباريات</a><a href="players.html">اللاعبون</a></nav></header>
+<body><div class="wrap"><header class="top"><a class="brand" href="index.html">PLAYR<span>.</span></a></header>
     <main id="live-page">
       <section id="player-search" class="panel home-player-search unified-search">
-        <div class="eyebrow">PLAYER & TEAM SEARCH</div>
         <h2>ابحث عن لاعب أو فريق</h2>
-        <p class="muted">ابحث عن لاعب أو فريق، ثم انتقل مباشرة إلى المباراة والتشكيلة المتاحة.</p>
         <div class="search-row"><input id="home-player-query" type="search" placeholder="اكتب اسم اللاعب أو الفريق..." autocomplete="off"><button id="home-player-search" class="btn primary" type="button">بحث</button></div>
-        <div id="home-player-results" class="home-player-results" aria-live="polite"><p class="muted">اكتب اسم اللاعب أو الفريق ثم اضغط بحث.</p></div>
+        <div id="home-player-results" class="home-player-results" aria-live="polite"></div>
       </section>
       <section class="live-hero">
-        <div class="eyebrow">LIVE FOOTBALL CENTER</div>
         <h1>المباريات <span style="color:var(--green)">والنتائج</span></h1>
-        <p class="muted">تابع الدوريات الخمسة الكبرى والمصري والسعودي، وكؤوسها المحلية، ودوري أبطال أوروبا والدوري الأوروبي ودوري المؤتمر الأوروبي.</p>
       </section>
 
       <section class="live-toolbar" aria-label="أدوات التحكم والفلترة">
@@ -57,7 +53,6 @@
       </section>
 
       <div id="live-error" class="notice-error" hidden></div>
-      <div id="coverage-note" class="coverage-note" hidden></div>
       <div id="live-matches" class="live-list"></div>
       <div class="live-load-more">
         <button class="btn" id="load-more-btn" type="button" hidden>عرض المزيد</button>

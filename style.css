@@ -22,7 +22,7 @@ button,a{-webkit-tap-highlight-color:transparent}
 .wrap{width:min(var(--content),calc(100% - 48px));margin:0 auto}
 .top{
   min-height:82px;display:flex;align-items:center;justify-content:space-between;gap:24px;
-  border-bottom:1px solid rgba(255,255,255,.08)
+  border:0
 }
 .brand{font-size:25px;font-weight:900;letter-spacing:1.7px;white-space:nowrap}
 .brand span{color:var(--green)}
@@ -503,3 +503,13 @@ main{min-height:calc(100vh - 150px)}
 .lineup-profile-facts small,.lineup-profile-facts b{display:block;overflow-wrap:anywhere}
 .lineup-profile-facts small{color:var(--muted);font-size:11px}.lineup-profile-facts b{font-size:13px}
 @media(max-width:600px){.unified-search{padding:15px}.lineup-profile-facts{grid-template-columns:1fr 1fr}}
+
+/* Simplified homepage header and copy */
+.top{min-height:66px;padding:12px 0;border:0!important;box-shadow:none!important}
+.top:before,.top:after{content:none!important;display:none!important}
+.live-hero{padding:20px 0 10px!important}
+.live-hero h1{margin:0!important}
+.unified-search{margin:18px 0 22px!important}
+.unified-search .eyebrow,.live-hero .eyebrow{display:none!important}
+.coverage-note{display:none!important}
+@media(max-width:620px){.top{min-height:58px;padding:10px 0!important}.live-hero{padding:14px 0 8px!important}.unified-search{margin:14px 0 18px!important}}

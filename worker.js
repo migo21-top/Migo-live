@@ -95,22 +95,28 @@ function leagueRef(league, catalogue = []) {
     country_code: countryCode
   };
 }
-function statusInfo(raw) {
-  const s = String(raw || '').toLowerCase();
-  if (/not.?started|scheduled|upcoming/.test(s)) return { category: 'upcoming', description: 'لم تبدأ' };
-  if (/finished|full.?time|after.?penalt|awarded|ended|ft/.test(s)) return { category: 'finished', description: 'انتهت' };
-  if (/live|in.?play|in.?progress|first.?half|second.?half|half.?time|extra.?time|penalt|1h|2h|ht/.test(s)) return { category: 'live', description: 'جارية' };
+function statusInfo(raw, kickoffUtc) {
+  const s = String(raw || '').toLowerCase().replace(/[\s-]+/g, '_');
   if (/postpon/.test(s)) return { category: 'finished', description: 'مؤجلة' };
   if (/cancel|abandon/.test(s)) return { category: 'finished', description: 'ملغاة' };
+  if (/finished|full.?time|after.?penalt|awarded|ended|(^|_)ft($|_)/.test(s)) return { category: 'finished', description: 'انتهت' };
+  if (/live|in.?play|in.?progress|first.?half|second.?half|half.?time|extra.?time|penalt|(^|_)(1h|2h|ht)($|_)/.test(s)) return { category: 'live', description: 'مباشرة' };
+  // Some fixture feeds keep a scheduled/NS label after kickoff. Use the UTC
+  // kickoff as a fallback for the normal match window, unless the feed says ended.
+  const kickoff = Date.parse(kickoffUtc || '');
+  const elapsed = Date.now() - kickoff;
+  if (Number.isFinite(kickoff) && elapsed >= -2 * 60_000 && elapsed <= 4.5 * 60 * 60_000) return { category: 'live', description: 'مباشرة' };
+  if (/not.?started|scheduled|upcoming|(^|_)ns($|_)/.test(s)) return { category: 'upcoming', description: 'لم تبدأ' };
   return { category: 'upcoming', description: 'لم تبدأ' };
 }
 function matchShape(m, catalogue = []) {
   const home = teamRef(m.home_team), away = teamRef(m.away_team), league = leagueRef(m.league, catalogue);
-  const st = statusInfo(m.status);
+  const rawStatus = typeof m.status === 'string' ? m.status : (m.status?.short || m.status?.code || m.status?.name || m.status?.description || '');
+  const st = statusInfo(rawStatus, m.time_utc);
   const score = m.score_home == null || m.score_away == null ? '—' : `${m.score_home} - ${m.score_away}`;
   return {
     id: m.id, matchId: m.id, date: m.time_utc || null, startDate: m.time_utc || null,
-    status: { short: m.status || '', description: st.description },
+    status: { short: rawStatus, description: st.description },
     state: { description: st.description, category: st.category, score: { current: score } },
     homeTeam: home, awayTeam: away, league: { id: league.id, name: league.name, group: league.group, image_url: league.image_url },
     country: { name: league.country, code: m.league?.country_code || catalogue.find(x => x.id === m.league?.id)?.country_code || '' },
