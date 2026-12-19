@@ -27,12 +27,11 @@ Available features wired in this build
 - Team profile/logo lookup.
 - Live snapshot endpoint is exposed by the Worker; the live page does not continuously poll it in the background.
 
-Not available in PitchAPI and intentionally removed from the UI
----------------------------------------------------------------
-- Search players globally by name: PitchAPI documents player profile lookup by ID, not name search.
-- Season/career totals for a player: the available player statistics are match-scoped.
-- Transfer history.
-- Player trophy/career honours.
+Features supplied by API-Football rather than PitchAPI
+------------------------------------------------------
+- Global player search and player profiles.
+- Season statistics and career totals aggregated from the available player seasons.
+- Transfer history, trophies and injury/suspension history.
 - PLAYR AI assistant: this project package has no connected AI inference service, so the demo-only assistant page was removed.
 
 Free plan notes (checked December 18, 2026)
@@ -79,3 +78,13 @@ Usage reduction (December 19, 2026)
 - API-Football remains optional and is used only for player search/profile/season data.
 - PitchAPI catalogue and date results are cached at the Worker edge; match-date cache is 45 seconds and league catalogue cache is 24 hours.
 - Competitions absent from PitchAPI (including Egypt Cup and CAF club competitions) will not appear until PitchAPI adds them or a separate source is deliberately reintroduced.
+
+
+Player career data update (December 19, 2026)
+--------------------------------------------
+- Transfermarkt has been removed from the Worker and browser code.
+- API-Football is the only source for player search, profiles, season statistics, career totals, transfers, trophies and sidelined records.
+- Career totals are summed from the seasons returned by /players/seasons and /players?id=...&season=...; missing seasons are reported, never guessed.
+- Match pages remain PitchAPI-only.
+- Match details now request and display PitchAPI per-player statistics in addition to team statistics, events and lineups.
+- Match card activation is delegated from the list container to remain functional after rerendering.

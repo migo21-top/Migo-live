@@ -232,80 +232,6 @@ function normalizeStats(data) {
   })) };
 }
 
-const TRANSFERMARKT_API_BASE = 'https://transfermarkt-api.fly.dev';
-function normalizeTransfermarktName(value) {
-  return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().replace(/\s+/g, ' ');
-}
-async function transfermarktUpstream(path, ctx, ttl = 86400) {
-  const url = `${TRANSFERMARKT_API_BASE}${path}`;
-  const cacheKey = new Request(`${url}${url.includes('?') ? '&' : '?'}__playr_tm_v1=1`);
-  if (ttl && typeof caches !== 'undefined' && caches.default) {
-    const cached = await caches.default.match(cacheKey);
-    if (cached) return cached.json();
-  }
-  const response = await fetch(url, { headers: { Accept: 'application/json', 'User-Agent': 'PLAYR/1.0 (player statistics)' }, signal: AbortSignal.timeout(18000) });
-  const raw = await response.text();
-  let body;
-  try { body = JSON.parse(raw); } catch { throw Object.assign(new Error('استجابة Transfermarkt API غير صالحة.'), { status: 502 }); }
-  if (!response.ok || body?.error || body?.detail) {
-    const message = typeof body?.detail === 'string' ? body.detail : typeof body?.error === 'string' ? body.error : `Transfermarkt API HTTP ${response.status}`;
-    throw Object.assign(new Error(message), { status: response.status || 502 });
-  }
-  if (ttl && typeof caches !== 'undefined' && caches.default) {
-    const put = caches.default.put(cacheKey, new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json', 'cache-control': `public, max-age=${ttl}` } }));
-    if (ctx?.waitUntil) ctx.waitUntil(put); else await put;
-  }
-  return body;
-}
-function transfermarktSearchItems(body) {
-  const roots = [body, body?.data, body?.result, body?.response].filter(Boolean);
-  for (const root of roots) {
-    if (Array.isArray(root)) return root;
-    for (const key of ['results', 'players', 'items', 'data']) {
-      if (Array.isArray(root?.[key])) return root[key];
-    }
-  }
-  return [];
-}
-function transfermarktCareerTotals(body) {
-  const roots = [body, body?.data, body?.result, body?.response].filter(Boolean);
-  let sourceRows = null;
-  for (const root of roots) {
-    if (Array.isArray(root)) { sourceRows = root; break; }
-    if (Array.isArray(root?.stats)) { sourceRows = root.stats; break; }
-    if (Array.isArray(root?.statistics)) { sourceRows = root.statistics; break; }
-  }
-  if (!sourceRows) return null;
-  const number = value => {
-    if (typeof value === 'number' && Number.isFinite(value)) return value;
-    if (typeof value === 'string' && /^\s*\d[\d,.]*\s*$/.test(value)) return Number(value.replace(/[,.]/g, ''));
-    return null;
-  };
-  const unique = new Map();
-  for (const row of sourceRows) {
-    if (!row || typeof row !== 'object') continue;
-    const appearances = number(row.appearances ?? row.apps ?? row.matches);
-    const goals = number(row.goals ?? row.goal);
-    const assists = number(row.assists ?? row.assistant);
-    if (appearances === null && goals === null && assists === null) continue;
-    const key = [row.seasonID ?? row.seasonId ?? row.season_id ?? row.season,
-      row.competitionID ?? row.competitionId ?? row.competition_id ?? row.competitionName ?? row.competition,
-      row.clubID ?? row.clubId ?? row.club_id ?? row.club].map(v => String(v ?? '')).join('|');
-    const identity = key !== '||' ? key : JSON.stringify(row);
-    unique.set(identity, {
-      appearances: appearances ?? 0,
-      goals: goals ?? 0,
-      assists: assists ?? 0
-    });
-  }
-  if (!unique.size) return null;
-  return [...unique.values()].reduce((total, row) => ({
-    appearances: total.appearances + row.appearances,
-    goals: total.goals + row.goals,
-    assists: total.assists + row.assists
-  }), { appearances: 0, goals: 0, assists: 0 });
-}
-
 function errorResponse(error, status = 502) {
   const code = error?.code || error?.error?.code || 'UPSTREAM_ERROR';
   const message = error?.message || error?.error?.message || 'تعذر الاتصال بمصدر البيانات.';
@@ -439,7 +365,7 @@ export default {
     if (request.method !== 'GET') return json({ error: 'Method not allowed' }, 405);
     if (url.pathname === '/api/health') {
       const configured = !!env.PITCHAPI_KEY;
-      return json({ ok: configured, configured, playerProviderConfigured: !!env.API_FOOTBALL_KEY, playerCareerProviderConfigured: true, providers: { matches: 'PitchAPI only', players: 'API-Football profiles + Transfermarkt career totals' }, provider: 'PitchAPI', plan: 'Configured provider plan', quota: '15,000 requests/day; 600/min; live snapshot 60/min', capabilities: {
+      return json({ ok: configured, configured, playerProviderConfigured: !!env.API_FOOTBALL_KEY, playerCareerProviderConfigured: !!env.API_FOOTBALL_KEY, providers: { matches: 'PitchAPI only', players: 'API-Football profiles + season-aggregated career totals + transfers' }, provider: 'PitchAPI', plan: 'Configured provider plan', quota: '15,000 requests/day; 600/min; live snapshot 60/min', capabilities: {
         fixtures: true, liveSnapshot: true, events: true, lineups: true, matchTeamStatistics: true,
         perMatchPlayerStatistics: true, playerProfilesById: true, playerNameSearch: true,
         seasonCareerStatistics: true, transfers: true, trophies: true, aiAssistant: false
@@ -447,22 +373,6 @@ export default {
     }
     const key = env.PITCHAPI_KEY;
     const footballKey = env.API_FOOTBALL_KEY;
-    if (url.pathname === '/api/player-career') {
-      const name = (url.searchParams.get('name') || '').trim();
-      if (name.length < 2) return json({ error: 'اسم اللاعب غير صالح.' }, 400);
-      try {
-        const searchBody = await transfermarktUpstream(`/players/search/${encodeURIComponent(name)}?page_number=1`, ctx, 21600);
-        const items = transfermarktSearchItems(searchBody);
-        const wanted = normalizeTransfermarktName(name);
-        const exact = items.filter(item => normalizeTransfermarktName(item?.name || item?.player_name || item?.full_name) === wanted && (item?.id || item?.player_id));
-        const unique = [...new Map(exact.map(item => [String(item.id || item.player_id), item])).values()];
-        if (unique.length !== 1) return json({ data: { available: false, provider: 'Transfermarkt', reason: unique.length ? 'ambiguous_player_match' : 'player_not_found' } });
-        const playerId = unique[0].id || unique[0].player_id;
-        const stats = await transfermarktUpstream(`/players/${encodeURIComponent(playerId)}/stats`, ctx, 86400);
-        const totals = transfermarktCareerTotals(stats);
-        return json({ data: { available: !!totals, provider: 'Transfermarkt', player: unique[0].name || unique[0].player_name, totals, reason: totals ? null : 'career_totals_not_available' } });
-      } catch (error) { return errorResponse(error, error.status || 502); }
-    }
     if (url.pathname.startsWith('/api/player-')) {
       if (!footballKey) return json({ error: 'مفتاح API-Football غير مضبوط. أضف Secret باسم API_FOOTBALL_KEY في Cloudflare.' }, 503);
       try {
@@ -612,6 +522,21 @@ export default {
               else diagnostics.emptySeasons.push(season);
             }
           }
+          const sumMetric = (section, field) => seasonRows.reduce((sum, item) => sum + (item.statistics || []).reduce((subtotal, stat) => {
+            const value = stat?.[section]?.[field];
+            return subtotal + (typeof value === 'number' && Number.isFinite(value) ? value : 0);
+          }, 0), 0);
+          const careerTotals = {
+            appearances: sumMetric('games', 'appearences') + sumMetric('games', 'appearances'),
+            starts: sumMetric('games', 'lineups'),
+            minutes: sumMetric('games', 'minutes'),
+            goals: sumMetric('goals', 'total'),
+            assists: sumMetric('goals', 'assists'),
+            yellowCards: sumMetric('cards', 'yellow'),
+            redCards: sumMetric('cards', 'red'),
+            seasonsCovered: seasonRows.length,
+            seasonsMissing: [...diagnostics.emptySeasons, ...diagnostics.failedSeasons]
+          };
           const richestPlayer = seasonRows.map(x => x.player).find(x => x && (x.age || x.nationality || x.height || x.weight || x.birth?.date)) || {};
           // If the career endpoint is unavailable, reconstruct club history from
           // the season statistics actually returned by API-Football.
@@ -652,7 +577,7 @@ export default {
             availableSeasons: seasonsToLoad, seasonStatistics: seasonRows, careerSeasons: seasons,
             seasonStatsMissing: [...diagnostics.emptySeasons, ...diagnostics.failedSeasons],
             statistics: seasonRows.find(x => x.season === currentSeason)?.statistics || seasonRows[0]?.statistics || [],
-            transfers, trophies, teams, sidelined,
+            transfers, trophies, teams, sidelined, careerTotals,
             profileAvailable: !!profileRow, statisticsAvailable: seasonRows.some(x => x.statistics.length > 0),
             basicDataAvailable: !!(mergedPlayer.age || mergedPlayer.nationality || mergedPlayer.height || mergedPlayer.weight || mergedPlayer.birth?.date),
             diagnostics } });
@@ -778,8 +703,8 @@ export default {
           const body = await upstream(`/matches/${id}/stats`, key, ctx, 300);
           return json({ data: normalizeStats(unwrap(body)) });
         }
-        // Official lineups come from PitchAPI only. Never expose predicted data
-        // (confirmed:false), and never fill incomplete starting XIs by guessing.
+        // Match lineups come from PitchAPI only. Preserve prediction status and
+        // never fill incomplete starting XIs by guessing.
         const [body] = await Promise.all([upstream(`/matches/${id}/lineups`, key, ctx, 120)]);
         const data = unwrap(body) || {};
         const allPlayers = [...(data.home?.starters || []), ...(data.away?.starters || []), ...(data.home?.subs || []), ...(data.away?.subs || [])];
@@ -792,19 +717,19 @@ export default {
         }));
         const positions = Object.fromEntries(profileRows);
         const overrides = await loadPositionOverrides(request, env);
-        const officialSide = (side, team) => {
-          if (side?.confirmed !== true) return null;
-          const starters = Array.isArray(side.starters) ? side.starters : [];
-          if (starters.length !== 11) return null;
-          return lineupSide(side, team, positions, overrides);
+        // Return the provider's actual sheet whether predicted or confirmed.
+        // The UI labels the state explicitly and never invents missing players.
+        const availableSide = (side, team) => {
+          const starters = Array.isArray(side?.starters) ? side.starters : [];
+          return starters.length ? lineupSide(side, team, positions, overrides) : null;
         };
-        const homeTeam = officialSide(data.home, data.home_team);
-        const awayTeam = officialSide(data.away, data.away_team);
-        const homeStatus = homeTeam ? 'official' : (data.home?.confirmed === true ? 'incomplete' : 'not_announced');
-        const awayStatus = awayTeam ? 'official' : (data.away?.confirmed === true ? 'incomplete' : 'not_announced');
+        const homeTeam = availableSide(data.home, data.home_team);
+        const awayTeam = availableSide(data.away, data.away_team);
+        const homeStatus = homeTeam ? (homeTeam.confirmed ? 'official' : 'predicted') : 'not_announced';
+        const awayStatus = awayTeam ? (awayTeam.confirmed ? 'official' : 'predicted') : 'not_announced';
         return json({ data: {
           homeTeam, awayTeam, homeStatus, awayStatus,
-          homeConfirmed: !!homeTeam, awayConfirmed: !!awayTeam,
+          homeConfirmed: homeTeam?.confirmed === true, awayConfirmed: awayTeam?.confirmed === true,
           homeTeamRef: teamRef(data.home_team), awayTeamRef: teamRef(data.away_team),
           provider: 'PitchAPI'
         } });
