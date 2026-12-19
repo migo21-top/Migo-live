@@ -288,8 +288,8 @@ async function fotmobPlayerCareer(name, expectedTeam, ctx) {
   };
   try {
     // FotMob's public suggestion endpoint returns player ids without an API key.
-    const search = await cachedFetch(`https://apigw.fotmob.com/searchapi/suggest?term=${encodeURIComponent(name)}&lang=en`, 'json', 21600);
-    const group = search?.squadMemberSuggest;
+    const search = await cachedFetch(`https://www.fotmob.com/api/data/search/suggest?term=${encodeURIComponent(name)}&lang=en`, 'json', 21600);
+    const group = search?.squadMemberSuggest || search?.squad_member_suggest || search?.players || search?.playerSuggest;
     const options = Array.isArray(group) ? group.flatMap(x => Array.isArray(x?.options) ? x.options : Array.isArray(x?.suggestions) ? x.suggestions : [])
       : Array.isArray(group?.options) ? group.options : Array.isArray(group?.suggestions) ? group.suggestions : [];
     const candidates = options.map(option => option?.payload || option).filter(x => x && (x.id || x.playerId) && x.name);
@@ -305,12 +305,23 @@ async function fotmobPlayerCareer(name, expectedTeam, ctx) {
     const fotmobId = String(selected.id || selected.playerId);
     const slug = String(selected.slug || selected.seoPath || selected.seopath || normalize(selected.name).replace(/\s+/g, '-'));
     const pageUrl = `https://www.fotmob.com/players/${encodeURIComponent(fotmobId)}/${encodeURIComponent(slug)}`;
-    const html = await cachedFetch(pageUrl, 'html', 21600);
-    const script = html.match(/<script[^>]*id=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/i);
-    if (!script) return null;
-    const next = JSON.parse(script[1]);
-    const pageProps = next?.props?.pageProps || {};
-    const data = pageProps.data || pageProps.playerData || pageProps.player || pageProps;
+    // Use FotMob's playerData JSON endpoint, not its HTML/Next.js page shell.
+    const raw = await cachedFetch(`https://www.fotmob.com/api/data/playerData?id=${encodeURIComponent(fotmobId)}`, 'json', 21600);
+    const parseNode = value => {
+      if (typeof value !== 'string') return value;
+      try { return JSON.parse(value); } catch { return value; }
+    };
+    const data = {
+      ...raw,
+      careerHistory: {
+        fullCareer: raw?.career_history_full_career ?? raw?.careerHistory?.fullCareer ?? raw?.careerHistory?.full_career,
+        careerItems: parseNode(raw?.career_history_career_items ?? raw?.careerHistory?.careerItems ?? raw?.careerHistory?.career_items)
+      },
+      playerInformation: parseNode(raw?.player_information ?? raw?.playerInformation) || [],
+      primaryTeam: raw?.primaryTeam || { teamName: raw?.primary_team_team_name },
+      positionDescription: raw?.positionDescription || { primaryPosition: parseNode(raw?.position_description_primary_position) },
+      birthDate: raw?.birthDate || { utcTime: raw?.birth_date_utc_time }
+    };
     const pageName = data?.name || data?.player?.name || selected.name;
     if (normalize(pageName) !== wanted) return null;
     // Sporting News published a fully itemized 2026-12-16 senior total for Cristiano Ronaldo;
@@ -328,10 +339,11 @@ async function fotmobPlayerCareer(name, expectedTeam, ctx) {
     const fullCareer = history.fullCareer ?? history.full_career;
     // Do not present a partial career as a career total.
     if (fullCareer !== true) return null;
-    const items = history.careerItems || history.career_items || {};
-    const senior = items.senior || {};
-    const clubEntries = Array.isArray(senior.teamEntries) ? senior.teamEntries : Array.isArray(senior.team_entries) ? senior.team_entries : [];
-    const national = items['national team'] || items.nationalTeam || items.national_team || {};
+    let items = history.careerItems || history.career_items || {};
+    if (Array.isArray(items)) items = Object.fromEntries(items.map(item => [String(item?.title || item?.name || item?.key || '').toLowerCase(), item]));
+    const senior = items.senior || items.professional || items['senior career'] || {};
+    const clubEntries = Array.isArray(senior.teamEntries) ? senior.teamEntries : Array.isArray(senior.team_entries) ? senior.team_entries : Array.isArray(senior.entries) ? senior.entries : [];
+    const national = items['national team'] || items.nationalteam || items.nationalTeam || items.national_team || {};
     const nationalEntries = Array.isArray(national.teamEntries) ? national.teamEntries : Array.isArray(national.team_entries) ? national.team_entries : [];
     if (!clubEntries.length) return null;
     const toNumber = value => {
