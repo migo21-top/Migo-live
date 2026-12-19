@@ -112,18 +112,22 @@
         : `<span class="bayern-shirt-number">${esc(number)}</span>`;
       const name = esc(p.name || 'لاعب');
       const content = `<span class="bayern-player-avatar">${avatar}</span><span class="bayern-player-name">${name}</span>`;
-      return p.id ? `<a class="bayern-player" href="/player.html?id=${encodeURIComponent(p.id)}" title="${name}">${content}</a>` : `<span class="bayern-player">${content}</span>`;
+      return p.id ? `<a class="bayern-player" href="/player.html?id=${encodeURIComponent(p.id)}&name=${encodeURIComponent(p.name || '')}" title="${name}">${content}</a>` : `<span class="bayern-player">${content}</span>`;
     };
     let field;
     if (allHaveCoordinates) {
-      // Rotate the source coordinate plane 90 degrees: provider depth becomes
-      // the vertical axis, so the broad end of the formation sits at the bottom.
-      // Keep every player's exact source slot; only rotate, never reclassify.
-      const invertY = keeper ? Number(keeper.pitch_x) < 0.5 : false;
+      // Draw the provider's native x/y axes without swapping them. The y axis
+      // represents depth; mirror only that axis when the goalkeeper starts
+      // on the opposite end, keeping the team's goal at the bottom.
+      const keeperY = keeper && Number.isFinite(Number(keeper.pitch_y)) ? Number(keeper.pitch_y) : null;
+      // PitchAPI already supplies x as the horizontal axis and y as depth.
+      // Keep those axes in their native orientation; only mirror depth when
+      // needed so this team's goalkeeper is always at the bottom of its pitch.
+      const mirrorDepth = keeperY !== null && keeperY >= 0.5;
       const positioned = players.map(p => {
-        const x = 5 + (1 - Number(p.pitch_y)) * 90;
-        const rawY = Number(p.pitch_x);
-        const y = 7 + (invertY ? 1 - rawY : rawY) * 86;
+        const x = 5 + Number(p.pitch_x) * 90;
+        const rawY = Number(p.pitch_y);
+        const y = 7 + (mirrorDepth ? rawY : 1 - rawY) * 86;
         return `<div class="bayern-lineup-slot" style="left:${x.toFixed(2)}%;top:${y.toFixed(2)}%">${card(p)}</div>`;
       }).join('');
       field = `<div class="bayern-pitch" aria-label="التشكيلة الرسمية على أرض الملعب"><div class="bayern-pitch-mark bayern-center-circle"></div><div class="bayern-halfway-line"></div><div class="bayern-penalty-area bayern-penalty-top"></div><div class="bayern-penalty-area bayern-penalty-bottom"></div>${positioned}</div>`;
