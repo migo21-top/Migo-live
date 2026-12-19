@@ -92,34 +92,74 @@
   }
   function pitch(teamObj, side, matchId) {
     const sourceRows = Array.isArray(teamObj?.initialLineup) ? teamObj.initialLineup : [];
-    const players = sourceRows.flatMap(r => Array.isArray(r) ? r : [r]).filter(Boolean);
+    const rows = sourceRows.map(r => Array.isArray(r) ? r : [r]).filter(r => r.length);
+    const players = rows.flat();
     if (!players.length) return `<div class="lineup-box"><h4>${esc(teamName(teamObj))}</h4><p class="muted">لم يتم الإعلان عن التشكيلة الرسمية بعد، أو أن بياناتها غير مكتملة.</p></div>`;
     if (teamObj.confirmed !== true || players.length !== 11) {
       return `<div class="lineup-box"><h4>${esc(teamName(teamObj))}</h4><p class="muted">التشكيلة الرسمية غير مكتملة؛ لن نضيف أو نخمن أي لاعب.</p><div class="bench-list">${players.map(p=>`<span>${esc(p.number ?? '—')} · ${esc(p.name)}</span>`).join('')}</div></div>`;
     }
 
-    // Present the confirmed XI as a readable position-group list, matching
-    // the requested Bayern match-details layout. Unknown roles stay separate;
-    // no formation or position is inferred from pitch coordinates/slot IDs.
-    const sections = [
-      ['goalkeeper', 'حراسة المرمى'],
-      ['defender', 'الدفاع'],
-      ['midfielder', 'الوسط'],
-      ['forward', 'الهجوم'],
-      ['unknown', 'المركز غير متاح']
-    ];
-    const roleOf = p => ['goalkeeper','defender','midfielder','forward'].includes(p.role) ? p.role : 'unknown';
-    const playerItem = p => {
-      const content = `<span class="lineup-number">${esc(p.number ?? '—')}</span><span>${esc(p.name || 'لاعب')}</span>`;
-      return `<li>${p.id ? `<a href="/player.html?id=${encodeURIComponent(p.id)}">${content}</a>` : content}</li>`;
+    // Render the pitch vertically: goalkeeper at the bottom, then defence,
+    // midfield and attack towards the top. Use the declared formation to keep
+    // tactical lines separate; coordinates only order players within each line.
+    const validCoordinate = p => Number.isFinite(Number(p.pitch_x)) && Number.isFinite(Number(p.pitch_y)) &&
+      Number(p.pitch_x) >= 0 && Number(p.pitch_x) <= 1 && Number(p.pitch_y) >= 0 && Number(p.pitch_y) <= 1;
+    const hasCoordinates = players.every(validCoordinate);
+    const formationCounts = String(teamObj.formation || '').match(/\d+/g)?.map(Number) || [];
+    const validFormation = formationCounts.length >= 2 && formationCounts.every(n => n > 0) && formationCounts.reduce((a,b)=>a+b,0) === 10;
+    const keeper = players.find(p => p.role === 'goalkeeper');
+    let pitchRows = [];
+    if (hasCoordinates && keeper && validFormation) {
+      const outfield = players.filter(p => p !== keeper);
+      const meanY = outfield.reduce((sum, p) => sum + Number(p.pitch_y), 0) / outfield.length;
+      const direction = meanY >= Number(keeper.pitch_y) ? 1 : -1;
+      outfield.sort((a,b) => direction * (Number(a.pitch_y)-Number(b.pitch_y)));
+      pitchRows = [[keeper]];
+      let offset = 0;
+      for (const count of formationCounts) {
+        pitchRows.push(outfield.slice(offset, offset + count));
+        offset += count;
+      }
+    } else if (hasCoordinates) {
+      // Fallback only groups clearly separated source coordinate bands; it
+      // never fabricates roles or assigns a player to a guessed position.
+      const sorted = [...players].sort((a,b)=>Number(a.pitch_y)-Number(b.pitch_y));
+      const gaps = [];
+      for (let i=1;i<sorted.length;i++) gaps.push({ index:i, gap:Math.abs(Number(sorted[i].pitch_y)-Number(sorted[i-1].pitch_y)) });
+      const cuts = gaps.filter(x=>x.gap>=0.055).map(x=>x.index);
+      let start=0;
+      for (const end of [...cuts, sorted.length]) { pitchRows.push(sorted.slice(start,end)); start=end; }
+      // The source may reverse the direction for the away team. Keep the
+      // goalkeeper at the bottom whenever its canonical role is known.
+      if (keeper) {
+        const k = pitchRows.findIndex(row=>row.includes(keeper));
+        if (k >= 0) pitchRows = [...pitchRows.slice(k), ...pitchRows.slice(0,k).reverse()];
+      }
+    } else {
+      pitchRows = rows;
+    }
+    const bottomToTopRows = pitchRows;
+    const playerCard = p => {
+      const number = p.number ?? '—';
+      const avatar = p.image_url
+        ? `<img class="bayern-player-photo" src="${esc(p.image_url)}" alt="" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'bayern-shirt-number',textContent:${JSON.stringify(String(number))}}))">`
+        : `<span class="bayern-shirt-number">${esc(number)}</span>`;
+      const name = esc(p.name || 'لاعب');
+      const content = `<span class="bayern-player-avatar">${avatar}</span><span class="bayern-player-name">${name}</span>`;
+      return p.id ? `<a class="bayern-player" href="/player.html?id=${encodeURIComponent(p.id)}" title="${name}">${content}</a>` : `<span class="bayern-player">${content}</span>`;
     };
-    const grouped = sections.map(([role, label]) => {
-      const group = players.filter(p => roleOf(p) === role);
-      if (!group.length) return '';
-      return `<section class="lineup-list-section"><h4>${label}</h4><ol>${group.map(playerItem).join('')}</ol></section>`;
-    }).join('');
+    const field = `<div class="bayern-pitch" aria-label="التشكيلة الرسمية على أرض الملعب">
+      <div class="bayern-pitch-mark bayern-center-circle"></div><div class="bayern-halfway-line"></div>
+      <div class="bayern-penalty-area bayern-penalty-top"></div><div class="bayern-penalty-area bayern-penalty-bottom"></div>
+      ${bottomToTopRows.map((row,index) => {
+        const sorted = [...row].sort((a,b) => Number(b.pitch_x ?? 0.5)-Number(a.pitch_x ?? 0.5));
+        const y = bottomToTopRows.length === 1 ? 50 : 88 - index * (76 / (bottomToTopRows.length - 1));
+        return `<div class="bayern-line" style="top:${y.toFixed(2)}%">${sorted.map(playerCard).join('')}</div>`;
+      }).join('')}
+    </div>`;
+    const confirmation = 'التشكيلة الرسمية';
     const bench = (teamObj.substitutes || []).map(p => `<span>${esc(p.number ?? '—')} · ${esc(p.name)}</span>`).join('') || '<small>غير متاح</small>';
-    return `<div class="lineup-box lineup-simple"><div class="pitch-heading"><b>${esc(teamName(teamObj))}</b><span>${esc(teamObj.formation || 'التشكيل الأساسي')} · التشكيلة الرسمية المؤكدة</span></div>${grouped}<div class="bench-list"><b>البدلاء</b>${bench}</div></div>`;
+    return `<div class="lineup-box bayern-lineup"><div class="pitch-heading"><b>${esc(teamName(teamObj))}</b><span>${esc(teamObj.formation || 'التشكيل الأساسي')} · ${confirmation}</span></div>${field}<div class="bench-list"><b>البدلاء</b>${bench}</div></div>`;
   }
 
   function detailFacts(item, fallback) {
