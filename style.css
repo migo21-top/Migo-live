@@ -483,3 +483,23 @@ main{min-height:calc(100vh - 150px)}
  .match-screen-panel .match-facts>div{grid-template-columns: minmax(85px,.8fr) 1.2fr}
  .lineup-team-panel .bayern-pitch{height:clamp(460px,132vw,590px)}
 }
+
+/* Unified home: player/team search above the match center */
+.unified-search{margin:24px 0 30px;padding:20px;border-radius:18px;background:linear-gradient(145deg,rgba(20,34,55,.98),rgba(13,22,37,.98))}
+.unified-search h2{margin:7px 0 4px;font-size:clamp(21px,4vw,27px)}
+.unified-search .search-row{margin:13px 0 8px}
+.unified-search .search-row input{min-height:48px;font-size:16px}
+#live-page>.live-hero{padding-top:18px}
+.lineup-player-profile{border:0;background:transparent;padding:0;font:inherit;cursor:pointer}
+.lineup-player-profile.selected .bayern-player-avatar{outline:3px solid #35d2b8;outline-offset:2px}
+.lineup-player-details{margin:14px 0;padding:13px;border:1px solid rgba(53,210,184,.4);border-radius:14px;background:#141e2e}
+.lineup-profile-head{display:flex;align-items:center;gap:11px}
+.lineup-profile-head>div{display:grid;gap:2px;min-width:0}
+.lineup-profile-head small{color:var(--muted);font-size:11px}
+.lineup-profile-photo{width:54px;height:54px;object-fit:cover;border-radius:50%;background:#e9edf2}
+.lineup-profile-close{margin-inline-start:auto;border:1px solid var(--line);border-radius:9px;background:#202b3d;color:var(--text);min-width:36px;min-height:36px;cursor:pointer}
+.lineup-profile-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:12px}
+.lineup-profile-facts>div{padding:9px;border-radius:9px;background:rgba(255,255,255,.045);min-width:0}
+.lineup-profile-facts small,.lineup-profile-facts b{display:block;overflow-wrap:anywhere}
+.lineup-profile-facts small{color:var(--muted);font-size:11px}.lineup-profile-facts b{font-size:13px}
+@media(max-width:600px){.unified-search{padding:15px}.lineup-profile-facts{grid-template-columns:1fr 1fr}}

@@ -124,7 +124,7 @@
         : `<span class="bayern-shirt-number">${esc(number)}</span>`;
       const name = esc(p.name || 'لاعب');
       const content = `<span class="bayern-player-avatar">${avatar}</span><span class="bayern-player-name">${name}</span>`;
-      return p.id ? `<a class="bayern-player" href="/player.html?id=${encodeURIComponent(p.id)}&name=${encodeURIComponent(p.name || '')}" title="${name}">${content}</a>` : `<span class="bayern-player">${content}</span>`;
+      return p.id ? `<button class="bayern-player lineup-player-profile" type="button" data-player-id="${esc(p.id)}" data-player-name="${name}" title="عرض بيانات ${name}">${content}</button>` : `<span class="bayern-player">${content}</span>`;
     };
     let field;
     if (allHaveCoordinates) {
@@ -162,7 +162,7 @@
       field = `<div class="bayern-pitch" aria-label="التشكيلة الرسمية على أرض الملعب"><div class="bayern-pitch-mark bayern-center-circle"></div><div class="bayern-halfway-line"></div><div class="bayern-penalty-area bayern-penalty-top"></div><div class="bayern-penalty-area bayern-penalty-bottom"></div>${positioned}</div>`;
     }
     const bench = (teamObj.substitutes || []).map(p => `<span>${esc(p.number ?? '—')} · ${esc(p.name)}</span>`).join('') || '<small>غير متاح</small>';
-    return `<div class="lineup-box bayern-lineup"><div class="pitch-heading"><b>${esc(teamName(teamObj))}</b><span>${esc(teamObj.formation || 'التشكيل الأساسي')} · ${teamObj.confirmed === true ? 'التشكيلة الرسمية المؤكدة' : 'تشكيلة متوقعة غير مؤكدة'}</span></div>${field}<div class="bench-list"><b>البدلاء</b>${bench}</div></div>`;
+    return `<div class="lineup-box bayern-lineup"><div class="pitch-heading"><b>${esc(teamName(teamObj))}</b><span>${esc(teamObj.formation || 'التشكيل الأساسي')} · ${teamObj.confirmed === true ? 'التشكيلة الرسمية المؤكدة' : 'تشكيلة متوقعة غير مؤكدة'}</span></div>${field}<div class="bench-list"><b>البدلاء</b>${bench}</div><div class="lineup-player-details" data-player-details hidden aria-live="polite"></div></div>`;
   }
 
   function detailFacts(item, fallback) {
@@ -209,6 +209,24 @@
       $('modal-body').innerHTML = `<div class="modal-hero match-screen-hero"><div class="modal-team">${image(homeOf(item).logo || h.logo, teamName(homeOf(item)), '', h.id)}<span>${esc(teamName(homeOf(item)))}</span></div><div><div class="modal-score">${esc(matchScore)}</div><div class="muted">${esc(stateText(item))}${esc(liveClock)}${esc(liveFreshness)}<br>${esc(time(m))}</div></div><div class="modal-team">${image(awayOf(item).logo || a.logo, teamName(awayOf(item)), '', a.id)}<span>${esc(teamName(awayOf(item)))}</span></div></div><nav class="match-screen-tabs" role="tablist"><button class="match-screen-tab active" data-match-tab="details" type="button">التفاصيل</button><button class="match-screen-tab" data-match-tab="lineups" type="button">التشكيل المتوقع</button><button class="match-screen-tab" data-match-tab="events" type="button">الأحداث</button><button class="match-screen-tab" data-match-tab="stats" type="button">إحصائيات الفريقين</button></nav><section class="match-screen-panel active" data-match-panel="details"><h3>تفاصيل المباراة</h3>${detailFacts(item, m)}</section><section class="match-screen-panel" data-match-panel="lineups"><h3>التشكيلات</h3>${lineupsHtml}</section><section class="match-screen-panel" data-match-panel="events"><h3>أحداث المباراة</h3>${eventsHtml}</section><section class="match-screen-panel" data-match-panel="stats"><h3>إحصائيات الفريقين</h3>${statsHtml(shownStats)}</section>`;
       $('modal-body').querySelectorAll('[data-match-tab]').forEach(button => button.addEventListener('click', () => { const key = button.dataset.matchTab; $('modal-body').querySelectorAll('[data-match-tab]').forEach(x => x.classList.toggle('active', x === button)); $('modal-body').querySelectorAll('[data-match-panel]').forEach(x => x.classList.toggle('active', x.dataset.matchPanel === key)); }));
       $('modal-body').querySelectorAll('[data-lineup-team]').forEach(button => button.addEventListener('click', () => { const key = button.dataset.lineupTeam; $('modal-body').querySelectorAll('[data-lineup-team]').forEach(x => x.classList.toggle('active', x === button)); $('modal-body').querySelectorAll('[data-lineup-panel]').forEach(x => x.classList.toggle('active', x.dataset.lineupPanel === key)); }));
+      $('modal-body').addEventListener('click', async event => {
+        const playerButton = event.target.closest('.lineup-player-profile');
+        if (!playerButton) return;
+        const lineup = playerButton.closest('.bayern-lineup');
+        const panel = lineup?.querySelector('[data-player-details]');
+        if (!panel) return;
+        panel.hidden = false;
+        panel.innerHTML = '<p class="muted">جارٍ تحميل بيانات اللاعب...</p>';
+        $('modal-body').querySelectorAll('.lineup-player-profile').forEach(x => x.classList.toggle('selected', x === playerButton));
+        try {
+          const raw = await api(`/api/player-profile?id=${encodeURIComponent(playerButton.dataset.playerId)}&name=${encodeURIComponent(playerButton.dataset.playerName || '')}`);
+          const p = unwrap(raw) || {};
+          const facts = [['العمر', p.age ? `${p.age} سنة` : '—'], ['الجنسية', p.nationality], ['المركز', p.position], ['الطول', p.height], ['الوزن', p.weight], ['تاريخ الميلاد', p.birthDate]];
+          const photo = p.photo ? `<img src="${esc(p.photo)}" alt="" class="lineup-profile-photo" onerror="this.hidden=true">` : '';
+          panel.innerHTML = `<div class="lineup-profile-head">${photo}<div><b>${esc(p.name || playerButton.dataset.playerName)}</b><small>${p.profileAvailable ? 'بيانات اللاعب من API-Football' : 'بيانات أساسية محدودة'}</small></div><button type="button" class="lineup-profile-close" aria-label="إغلاق">✕</button></div><div class="lineup-profile-facts">${facts.filter(x => x[1]).map(([k,v]) => `<div><small>${esc(k)}</small><b>${esc(v)}</b></div>`).join('') || '<p class="muted">لا توجد بيانات إضافية متاحة لهذا اللاعب.</p>'}</div>`;
+          panel.querySelector('.lineup-profile-close')?.addEventListener('click', () => { panel.hidden = true; });
+        } catch (err) { panel.innerHTML = `<p class="muted">تعذر تحميل بيانات اللاعب: ${esc(err.message)}</p><button type="button" class="lineup-profile-close">إغلاق</button>`; panel.querySelector('button')?.addEventListener('click', () => { panel.hidden = true; }); }
+      });
       hydrateTeamLogos($('modal-body'));
     } catch (e) { $('modal-body').innerHTML = `<div class="panel">تعذر تحميل التفاصيل: ${esc(e.message)}</div>`; }
   }
