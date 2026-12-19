@@ -289,16 +289,22 @@ async function fotmobPlayerCareer(name, expectedTeam, ctx) {
   try {
     // FotMob's public suggestion endpoint returns player ids without an API key.
     const search = await cachedFetch(`https://www.fotmob.com/api/data/search/suggest?term=${encodeURIComponent(name)}&lang=en`, 'json', 21600);
+    // FotMob's current suggest response is grouped: [{title, suggestions:[{type:'player', id, name, teamName}]}].
+    // Keep support for older squadMemberSuggest/options envelopes as well.
     const group = search?.squadMemberSuggest || search?.squad_member_suggest || search?.players || search?.playerSuggest;
-    const options = Array.isArray(group) ? group.flatMap(x => Array.isArray(x?.options) ? x.options : Array.isArray(x?.suggestions) ? x.suggestions : [])
+    const groupedOptions = Array.isArray(search?.groups)
+      ? search.groups.flatMap(g => Array.isArray(g?.suggestions) ? g.suggestions : [])
+      : [];
+    const legacyOptions = Array.isArray(group) ? group.flatMap(x => Array.isArray(x?.options) ? x.options : Array.isArray(x?.suggestions) ? x.suggestions : [])
       : Array.isArray(group?.options) ? group.options : Array.isArray(group?.suggestions) ? group.suggestions : [];
-    const candidates = options.map(option => option?.payload || option).filter(x => x && (x.id || x.playerId) && x.name);
+    const options = [...groupedOptions, ...legacyOptions];
+    const candidates = options.map(option => option?.payload || option).filter(x => x && (x.id || x.playerId) && x.name && (!x.type || x.type === 'player'));
     const exact = [...new Map(candidates.filter(x => normalize(x.name) === wanted).map(x => [String(x.id || x.playerId), x])).values()];
     let selected = null;
     if (exact.length === 1) selected = exact[0];
     else if (exact.length > 1 && expectedTeam) {
       const team = normalize(expectedTeam);
-      const byTeam = exact.filter(x => normalize(x.teamName || x.team?.name || x.primaryTeam?.teamName).includes(team) || team.includes(normalize(x.teamName || x.team?.name || x.primaryTeam?.teamName)));
+      const byTeam = exact.filter(x => normalize(x.teamName || x.team || x.team?.name || x.primaryTeam?.teamName).includes(team) || team.includes(normalize(x.teamName || x.team || x.team?.name || x.primaryTeam?.teamName)));
       if (byTeam.length === 1) selected = byTeam[0];
     }
     if (!selected) return null;
@@ -340,15 +346,17 @@ async function fotmobPlayerCareer(name, expectedTeam, ctx) {
     // Do not present a partial career as a career total.
     if (fullCareer !== true) return null;
     let items = history.careerItems || history.career_items || {};
+    items = parseNode(items) || {};
     if (Array.isArray(items)) items = Object.fromEntries(items.map(item => [String(item?.title || item?.name || item?.key || '').toLowerCase(), item]));
-    const senior = items.senior || items.professional || items['senior career'] || {};
+    const senior = items.senior || items.professional || items['senior career'] || items['Senior'] || {};
     const clubEntries = Array.isArray(senior.teamEntries) ? senior.teamEntries : Array.isArray(senior.team_entries) ? senior.team_entries : Array.isArray(senior.entries) ? senior.entries : [];
     const national = items['national team'] || items.nationalteam || items.nationalTeam || items.national_team || {};
     const nationalEntries = Array.isArray(national.teamEntries) ? national.teamEntries : Array.isArray(national.team_entries) ? national.team_entries : [];
     if (!clubEntries.length) return null;
     const toNumber = value => {
       if (value === null || value === undefined || value === '') return null;
-      const text = String(value).replace(/,/g, '').trim();
+      // FotMob sometimes marks estimated career figures with a trailing asterisk (e.g. 123*).
+      const text = String(value).replace(/,/g, '').trim().replace(/\*+$/, '');
       if (!text || text === '-' || text === '—' || text.toLowerCase() === 'n/a') return null;
       const number = Number(text);
       return Number.isFinite(number) ? number : null;
