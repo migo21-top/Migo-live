@@ -21,12 +21,12 @@
   const countryCode = m => String(m?.country?.code || m?.league?.country?.code || '');
   const stateText = m => String(m?.state?.description || m?.status?.description || m?.status || 'غير معروف');
   function category(m) {
-    const s = `${m?.state?.category || ''} ${m?.status?.short || ''} ${stateText(m)}`.toLowerCase();
-    if (/postponed|مؤجلة/.test(s)) return 'upcoming';
+    const s = `${m?.state?.category || ''} ${m?.status?.short || ''} ${stateText(m)}`.toLowerCase().replace(/[_-]+/g, ' ');
     if (/cancel|ملغاة|abandon|finished|full.?time|ended|final|انتهت|awarded|(^|\s)ft($|\s)/.test(s)) return 'finished';
-    if (/live|in.?play|in.?progress|started|first.?half|second.?half|half.?time|extra.?time|penalt|مباشرة|جارية|(^|\s)(1h|2h|ht)($|\s)/.test(s)) return 'live';
-    // Never promote a scheduled/NS fixture to Live based only on its kickoff
-    // timestamp: kickoff can be delayed and provider schedules can be stale.
+    // Explicit pre-match states must be checked before live states: "not started"
+    // contains the word "started" but is not a live match.
+    if (/not\s*started|notstarted|(^|\s)ns($|\s)|scheduled|pre.?match|لم تبدأ|لم تبدأ بعد|لم تبدأ المباراة|مجدولة|لم تنطلق|postponed|مؤجلة/.test(s)) return 'upcoming';
+    if (/live|in.?play|in.?progress|first.?half|second.?half|half.?time|extra.?time|penalt|مباشرة|جارية|(^|\s)(1h|2h|ht)($|\s)/.test(s)) return 'live';
     return 'upcoming';
   }
   const kickoff = m => { const n = Date.parse(m?.date || m?.startDate || ''); return Number.isFinite(n) ? n : 0; };

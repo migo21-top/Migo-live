@@ -104,10 +104,8 @@ button,a{-webkit-tap-highlight-color:transparent}
 .career:before{content:"";position:absolute;inset-inline-start:-28px;top:5px;width:10px;height:10px;border:3px solid var(--surface);border-radius:50%;background:var(--green)}
 .career b{display:block;font-size:14px;font-weight:750}
 .career small{display:block;margin-top:2px;color:var(--muted);font-size:12px}
-.ai-box{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px}
 .field{width:100%;min-height:48px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:#0b1321;color:var(--text);outline:none}
 .field:focus,.search:focus-within{border-color:var(--green);box-shadow:0 0 0 3px rgba(168,240,120,.08)}
-.ai-box .btn{min-width:130px}
 .answer{display:none;margin-top:15px;padding:16px 18px;border:1px solid var(--line);border-radius:13px;background:#0b1321;color:#dce6f5;line-height:1.9;font-size:14px}
 .empty{display:none;padding:34px 15px;text-align:center;color:var(--muted)}
 .notice{margin-top:25px;padding:13px 15px;border:1px solid rgba(243,217,154,.2);border-radius:12px;background:rgba(243,217,154,.06);color:#e7d5a5;font-size:12px;line-height:1.8}
@@ -137,8 +135,6 @@ main{min-height:calc(100vh - 150px)}
   .metric{padding:14px}
   .metric b{font-size:22px}
   .panel{padding:17px}
-  .ai-box{grid-template-columns:1fr}
-  .ai-box .btn{width:100%}
   .page-title{margin-top:34px}
 }
 @media(min-width:621px) and (max-width:900px){
