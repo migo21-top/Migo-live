@@ -1,5 +1,4 @@
 const API_BASE = 'https://api.pitchapi.dev/v1';
-const TV_GUIDE_BASE = 'https://api.tvguideapi.com/v1';
 const FOOTBALL_API_BASE = 'https://v3.football.api-sports.io';
 const TZ = 'Africa/Cairo';
 const FEATURED = [
@@ -145,41 +144,6 @@ function scorePair(source) {
   }
   return null;
 }
-function matchVenue(match) {
-  const keys = ['stadium', 'venue', 'ground', 'arena', 'facility', 'stadium_name', 'venue_name', 'ground_name', 'stadiumName', 'venueName', 'groundName'];
-  const seen = new Set();
-  const visit = (value, depth = 0) => {
-    if (value == null || depth > 4) return '';
-    if (typeof value === 'string') return value.trim();
-    if (typeof value !== 'object' || seen.has(value)) return '';
-    seen.add(value);
-    if (Array.isArray(value)) {
-      for (const item of value) {
-        const found = visit(item, depth + 1);
-        if (found) return found;
-      }
-      return '';
-    }
-    for (const key of ['name', 'stadium_name', 'venue_name', 'ground_name', 'title', 'label', 'display_name', 'short_name']) {
-      const candidate = value[key];
-      if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
-    }
-    for (const key of keys) {
-      if (Object.prototype.hasOwnProperty.call(value, key)) {
-        const found = visit(value[key], depth + 1);
-        if (found) return found;
-      }
-    }
-    for (const key of ['match', 'fixture', 'event', 'data', 'details']) {
-      if (Object.prototype.hasOwnProperty.call(value, key)) {
-        const found = visit(value[key], depth + 1);
-        if (found) return found;
-      }
-    }
-    return '';
-  };
-  return visit(match);
-}
 function matchShape(m, catalogue = []) {
   const home = teamRef(m.home_team), away = teamRef(m.away_team), league = leagueRef(m.league, catalogue);
   const statusParts = [typeof m.status === 'string' ? m.status : '', m.status?.short, m.status?.code, m.status?.name, m.status?.description, m.status?.category, m.state?.short, m.state?.code, m.state?.name, m.state?.description, m.state?.category, m.status_code, m.status_name, m.state_code].filter(Boolean);
@@ -196,7 +160,7 @@ function matchShape(m, catalogue = []) {
     state: { description: st.description, category: st.category, score: { current: score } },
     homeTeam: home, awayTeam: away, league: { id: league.id, name: league.name, group: league.group, image_url: league.image_url },
     country: { name: league.country, code: m.league?.country_code || catalogue.find(x => x.id === m.league?.id)?.country_code || '' },
-    score: { current: score }, rawStatus: m.status || null, venue: matchVenue(m) || null, stadium: matchVenue(m) || null
+    score: { current: score }, rawStatus: m.status || null, venue: m.venue || null
   };
 }
 function normalizePlayerName(value) {
@@ -370,30 +334,6 @@ async function upstream(path, key, ctx, ttl = 0) {
   }
   return body;
 }
-async function tvGuideRequest(path, key, ttl = 0) {
-  const url = `${TV_GUIDE_BASE}${path}`;
-  const cacheKey = new Request(url, { method: 'GET' });
-  if (ttl > 0 && typeof caches !== 'undefined' && caches.default) {
-    const cached = await caches.default.match(cacheKey);
-    if (cached) return cached.json();
-  }
-  const response = await fetch(url, { headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' } });
-  let body;
-  try { body = await response.json(); }
-  catch { throw Object.assign(new Error('استجابة غير صالحة من TV Guide.'), { status: 502 }); }
-  if (!response.ok || body?.error) {
-    const e = body?.error || {};
-    throw Object.assign(new Error(e.message || `TV Guide HTTP ${response.status}`), { status: response.status || 502, code: e.code });
-  }
-  if (ttl > 0 && typeof caches !== 'undefined' && caches.default) {
-    const cachedResponse = new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json', 'cache-control': `public, max-age=${ttl}` } });
-    await caches.default.put(cacheKey, cachedResponse);
-  }
-  return body;
-}
-function normalizeBroadcastTeam(value) {
-  return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\b(fc|cf|sc|afc|club)\b/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
-}
 async function footballUpstream(path, key, ctx, ttl = 0) {
   const url = `${FOOTBALL_API_BASE}${path}`;
   const cacheKey = new Request(`${url}${url.includes('?') ? '&' : '?'}__playr_cache=profilefix3`, { method: 'GET' });
@@ -506,7 +446,6 @@ export default {
     }
     const key = env.PITCHAPI_KEY;
     const footballKey = env.API_FOOTBALL_KEY;
-    const tvGuideKey = env.TV_GUIDE_API_KEY;
     if (url.pathname.startsWith('/api/player-')) {
       if (!footballKey) return json({ error: 'مفتاح API-Football غير مضبوط. أضف Secret باسم API_FOOTBALL_KEY في Cloudflare.' }, 503);
       try {
@@ -673,69 +612,6 @@ export default {
       }
 
       let match;
-      if ((match = url.pathname.match(/^\/api\/matches\/([^/]+)\/broadcasts$/))) {
-        const id = match[1];
-        if (!isId(id, 'm')) return json({ error: 'معرّف المباراة غير صحيح.' }, 400);
-        const params = new URL(request.url).searchParams;
-        let matchBody = {};
-        try { matchBody = unwrap(await upstream(`/matches/${id}`, key, ctx, 300)) || {}; } catch {}
-        const homeName = params.get('home') || matchBody.home_team?.name || matchBody.home?.name || matchBody.home_team_name || '';
-        const awayName = params.get('away') || matchBody.away_team?.name || matchBody.away?.name || matchBody.away_team_name || '';
-        const matchDate = params.get('date') || matchBody.time_utc || matchBody.date || '';
-        const pitchVenue = matchVenue(matchBody) || matchVenue({ venue: params.get('venue') || '' });
-        if (!tvGuideKey) return json({ data: [], venue: pitchVenue ? { name: pitchVenue } : null, available: false, reason: 'TV_GUIDE_API_KEY_MISSING' });
-        if (!homeName || !awayName || !matchDate) return json({ data: [], venue: pitchVenue ? { name: pitchVenue } : null, available: false, reason: 'MATCH_DATA_INCOMPLETE' });
-        const dates = [...new Set([String(matchDate).slice(0, 10), localDate(matchDate, TZ)].filter(dateOnly))];
-        let tvGuideFailure = '';
-        const eventLists = await Promise.all(dates.map(async date => {
-          try {
-            const body = await tvGuideRequest(`/events?sport=football&date=${encodeURIComponent(date)}`, tvGuideKey, 120);
-            return arr(unwrap(body));
-          } catch (error) {
-            tvGuideFailure = error.code || error.message || 'TV_GUIDE_REQUEST_FAILED';
-            return [];
-          }
-        }));
-        const normalize = value => String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\b(fc|cf|sc|afc|club|the)\b/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
-        const tokens = value => normalize(value).split(' ').filter(word => word.length > 1);
-        const similarity = (left, right) => {
-          const a = tokens(left), b = tokens(right);
-          if (!a.length || !b.length) return 0;
-          if (normalize(left) === normalize(right)) return 1;
-          const overlap = a.filter(word => b.some(other => word === other || (word.length > 3 && other.length > 3 && (word.includes(other) || other.includes(word))))).length;
-          return overlap / Math.max(a.length, b.length);
-        };
-        const candidates = [...new Map(eventLists.flat().filter(event => event?.id).map(event => [event.id, event])).values()].map(event => {
-          const directHome = similarity(event.home, homeName);
-          const directAway = similarity(event.away, awayName);
-          const reverseHome = similarity(event.home, awayName);
-          const reverseAway = similarity(event.away, homeName);
-          const direct = (directHome + directAway) / 2;
-          const reverse = (reverseHome + reverseAway) / 2;
-          const timeGap = Math.abs(Date.parse(event.start || '') - Date.parse(matchDate));
-          return { event, score: Math.max(direct, reverse), timeGap };
-        }).filter(row => row.score >= 0.5 && Number.isFinite(row.timeGap) && row.timeGap <= 18 * 60 * 60 * 1000);
-        if (!candidates.length) return json({ data: [], venue: pitchVenue ? { name: pitchVenue } : null, available: true, reason: tvGuideFailure || 'NO_MATCHING_TV_EVENT' });
-        const selectedEvent = candidates.sort((a, b) => (b.score - a.score) || (a.timeGap - b.timeGap))[0].event;
-        const eventDetails = await tvGuideRequest(`/events/${encodeURIComponent(selectedEvent.id)}`, tvGuideKey, 120).catch(() => null);
-        const eventData = unwrap(eventDetails) || selectedEvent;
-        const broadcastsBody = await tvGuideRequest(`/events/${encodeURIComponent(selectedEvent.id)}/broadcasts?country=EG`, tvGuideKey, 120).catch(() => null);
-        const eventBroadcasts = Array.isArray(eventData.broadcasts) ? eventData.broadcasts : [];
-        const endpointBroadcasts = arr(unwrap(broadcastsBody));
-        const broadcasts = [...new Map([...eventBroadcasts, ...endpointBroadcasts].filter(item => String(item.country || '').toUpperCase() === 'EG' && item.kind !== 'repeat').map(item => [`${item.channel?.id || item.channel || item.name || ''}:${item.country || ''}`, item])).values()];
-        const channels = await Promise.all(broadcasts.map(async item => {
-          try {
-            if (item.name) return { name: item.name, logo: item.logo || null };
-            const channelId = typeof item.channel === 'string' ? item.channel : item.channel?.id;
-            if (!channelId) return null;
-            const channelBody = await tvGuideRequest(`/channels/${encodeURIComponent(channelId)}`, tvGuideKey, 86400);
-            const channel = unwrap(channelBody) || {};
-            return channel.name ? { name: channel.name, logo: channel.logo || null } : null;
-          } catch { return null; }
-        }));
-        const eventVenue = matchVenue({ venue: eventData.venue }) || matchVenue(eventData);
-        return json({ data: [...new Map(channels.filter(Boolean).map(channel => [channel.name, channel])).values()], venue: pitchVenue ? { name: pitchVenue } : eventVenue ? { name: eventVenue } : null, available: true, matchedEvent: selectedEvent.id });
-      }
       if ((match = url.pathname.match(/^\/api\/matches\/([^/]+)\/live$/))) {
         const id = match[1]; if (!isId(id, 'm')) return json({ error: 'معرّف المباراة غير صحيح.' }, 400);
         const body = await upstream(`/matches/${id}/live`, key, ctx, 0);

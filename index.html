@@ -29,21 +29,6 @@
           <button class="btn primary" id="load-matches" type="button">تحميل المباريات</button>
         </div>
 
-        <div class="live-filters-row">
-          <input class="field" id="filter-team" type="search" placeholder="ابحث باسم الفريق...">
-          <select class="field" id="filter-league" aria-label="فلترة حسب البطولة">
-            <option value="">كل البطولات</option>
-          </select>
-          <select class="field" id="filter-country" aria-label="فلترة حسب الدولة">
-            <option value="">كل الدول</option>
-          </select>
-          <select class="field" id="sort-matches" aria-label="ترتيب المباريات">
-            <option value="kickoff-asc">الترتيب: موعد البداية (تصاعدي)</option>
-            <option value="kickoff-desc">الترتيب: موعد البداية (تنازلي)</option>
-            <option value="live-first">الترتيب: المباشر أولًا</option>
-          </select>
-        </div>
-
         <div class="live-tabs-row">
           <div class="live-tabs" role="tablist">
             <button class="live-tab" data-tab="live" role="tab" type="button">Live <span class="count" id="count-live">0</span></button>
@@ -53,12 +38,34 @@
           </div>
 
           <div class="live-meta-bar">
+            <button class="btn filter-open-btn" id="open-filters" type="button" aria-haspopup="dialog" aria-expanded="false"><span class="filter-icon" aria-hidden="true">⏷</span><span>تصفية</span><i class="filter-indicator" id="filter-indicator"></i></button>
             <span class="live-pulse" id="auto-pulse"></span>
             <span id="api-status" class="api-status">جارٍ التحقق...</span>
             <button class="btn" id="toggle-auto" type="button" style="min-height:34px;padding:4px 10px;font-size:12px">تحديث تلقائي: متوقف</button>
           </div>
         </div>
       </section>
+
+      <div class="filter-backdrop" id="filter-modal" role="dialog" aria-modal="true" aria-labelledby="filter-title">
+        <section class="filter-card">
+          <div class="filter-card-head"><h2 id="filter-title">تصفية وترتيب المباريات</h2><button class="filter-close" id="close-filters" type="button" aria-label="إغلاق">✕</button></div>
+          <div class="live-filters-row">
+            <input class="field" id="filter-team" type="search" placeholder="ابحث باسم الفريق...">
+            <select class="field" id="filter-league" aria-label="فلترة حسب البطولة">
+              <option value="">كل البطولات</option>
+            </select>
+            <select class="field" id="filter-country" aria-label="فلترة حسب الدولة">
+              <option value="">كل الدول</option>
+            </select>
+            <select class="field" id="sort-matches" aria-label="ترتيب المباريات">
+              <option value="kickoff-asc">الترتيب: موعد البداية (تصاعدي)</option>
+              <option value="kickoff-desc">الترتيب: موعد البداية (تنازلي)</option>
+              <option value="live-first">الترتيب: المباشر أولًا</option>
+            </select>
+          </div>
+          <button class="btn primary filter-done" id="done-filters" type="button">تم</button>
+        </section>
+      </div>
 
       <div id="live-error" class="notice-error" hidden></div>
       <div id="live-matches" class="live-list"></div>
