@@ -113,7 +113,10 @@
     const a = filtered();
     if (!a.length) { list.innerHTML = `<div class="panel live-empty"><strong>لا توجد مباريات في هذا اليوم أو بهذه الفلاتر.</strong><p class="muted">جرّب اختيار تاريخ آخر أو غيّر البطولة. عدم ظهور مباراة لا يعني أن البطولة غير مدعومة.</p></div>`; more.hidden = true; return; }
     const page = a.slice(0, shown);
-    list.innerHTML = page.map(m => { const h = homeOf(m), v = awayOf(m), c = category(m), st = stateText(m); return `<article class="live-match" data-id="${esc(idOf(m))}" data-live="${c === 'live' ? '1' : '0'}" tabindex="0" role="button"><div class="live-match-head"><span class="live-league">${leagueLogoMarkup(m)}${esc(leagueLabel(m) || 'بطولة غير محددة')} · ${esc(time(m))}</span><span class="live-badge ${c === 'live' ? 'is-live' : c === 'finished' ? 'is-finished' : ''}">${c === 'live' ? '● ' : ''}${esc(st)}</span></div><div class="live-score"><div class="live-team">${image(h.logo, teamName(h), '', h.id)}<span>${esc(teamName(h))}</span></div><strong data-live-score>${esc(score(m))}</strong><div class="live-team">${image(v.logo, teamName(v), '', v.id)}<span>${esc(teamName(v))}</span></div></div><div class="muted" style="text-align:center;margin-top:10px">اضغط لعرض التفاصيل</div></article>`; }).join('');
+    const cardHtml = m => { const h = homeOf(m), v = awayOf(m), c = category(m), st = stateText(m); return `<article class="live-match" data-id="${esc(idOf(m))}" data-live="${c === 'live' ? '1' : '0'}" tabindex="0" role="button"><div class="live-match-head"><span class="live-league">${esc(time(m))}</span><span class="live-badge ${c === 'live' ? 'is-live' : c === 'finished' ? 'is-finished' : ''}">${c === 'live' ? '● ' : ''}${esc(st)}</span></div><div class="live-score"><div class="live-team">${image(h.logo, teamName(h), '', h.id)}<span>${esc(teamName(h))}</span></div><strong data-live-score>${esc(score(m))}</strong><div class="live-team">${image(v.logo, teamName(v), '', v.id)}<span>${esc(teamName(v))}</span></div></div><div class="muted" style="text-align:center;margin-top:10px">اضغط لعرض التفاصيل</div></article>`; };
+    const groups = new Map();
+    page.forEach(m => { const key = String(leagueId(m) || leagueLabel(m) || 'unknown'); if (!groups.has(key)) groups.set(key, []); groups.get(key).push(m); });
+    list.innerHTML = [...groups.entries()].map(([key, items]) => { const first = items[0]; return `<section class="league-match-group"><header class="league-group-head">${leagueLogoMarkup(first)}<span>${esc(leagueLabel(first) || 'بطولة غير محددة')}</span><span class="league-group-count">${items.length} مباراة</span></header><div class="league-group-matches">${items.map(cardHtml).join('')}</div></section>`; }).join('');
     more.hidden = a.length <= shown; more.textContent = `عرض المزيد (${page.length} من ${a.length})`;
     hydrateTeamLogos(list);
     hydrateLiveScores(list);
@@ -389,7 +392,7 @@
   $('today-btn').addEventListener('click', () => { date.value = today(); load(); });
   $('load-matches').addEventListener('click', load); date.value = today(); date.addEventListener('change', load);
   const filterModal = $('filter-modal'), filterButton = $('open-filters');
-  const hasActiveFilters = () => Boolean(team.value.trim() || league.value || country.value || sort.value !== 'kickoff-asc');
+  const hasActiveFilters = () => Boolean(team.value.trim() || league.value || country.value || sort.value !== 'kickoff-asc' || activeTab !== 'all' || (date.value && date.value !== today()));
   const syncFilterIndicator = () => filterButton.classList.toggle('has-filters', hasActiveFilters());
   const closeFilters = () => { filterModal.classList.remove('open'); filterButton.setAttribute('aria-expanded', 'false'); };
   filterButton.addEventListener('click', () => { filterModal.classList.add('open'); filterButton.setAttribute('aria-expanded', 'true'); });
@@ -403,7 +406,7 @@
   more.addEventListener('click', () => { shown += 18; render(); });
   function setAuto(enabled) {
     auto = enabled; clearInterval(timer);
-    $('toggle-auto').textContent = auto ? 'التحديث المباشر: يعمل' : 'التحديث المباشر: متوقف';
+    $('toggle-auto').textContent = auto ? 'التحديث المباشر: يعمل' : 'التحديث المباشر: متوقف'; $('toggle-auto').classList.toggle('primary', auto);
     if (auto) timer = setInterval(() => { if (date.value === today() && document.visibilityState === 'visible') load(true); }, 30000);
   }
   $('toggle-auto').addEventListener('click', () => setAuto(!auto));
